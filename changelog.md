@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🐛 Fixed
+
+- **A closure tool no longer sends the chat request back to the model.** `ClosureTool` wrote `_chatRequest` into the arguments struct it was given, which is the provider's own tool call: the `input` of the `tool_use` block that stays in the conversation with Claude and with Claude models on Bedrock, and the `call` that Cohere's follow-up repeats in `tool_results`. The next request of the tool loop then carried the whole internal request, along with the tools, params and history: for Claude the API key and `x-api-key` header, for Cohere the API key when given in the options, and for Bedrock the AWS access key id and secret when given as `apiKey`. OpenAI-compatible providers were not affected. The closure now gets a copy of the arguments, with `_chatRequest` in it as before, and the tool call is left as the model sent it. The same copy keeps the coercion of complex values to JSON text for `string` params out of the conversation.
+
 ## [3.8.0] - 2026-11-26
 
 ### ⚠️ Migration
