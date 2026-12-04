@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🐛 Fixed
+
+- **Claude no longer fails from the second turn of a conversation with memory.** The memories store a `timestamp` on every message, and `ClaudeService` sent each message as it was, so once the first turn came back from memory the API answered `messages.0.timestamp: Extra inputs are not permitted`. Claude now gets only `role` and `content` on each message, streaming or not.
+
 ## [3.8.0] - 2026-11-26
 
 ### ⚠️ Migration

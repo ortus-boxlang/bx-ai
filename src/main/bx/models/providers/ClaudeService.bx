@@ -112,7 +112,7 @@ class extends="BaseService" implements="IAiChatService" {
 		var thisChatRequest = arguments.chatRequest;
 
 		var allMessages = arguments.chatRequest.getMessages();
-		var apiMessages = allMessages.filter( m => ( m.role ?: "" ) != "system" );
+		var apiMessages = toClaudeMessages( allMessages );
 		var systemMessages = allMessages
 			.filter( m => ( m.role ?: "" ) == "system" )
 			.map( m => toString( m.content ?: "" ) )
@@ -650,7 +650,7 @@ class extends="BaseService" implements="IAiChatService" {
 		// Build the packet according to Claude's API requirements
 		// https://docs.anthropic.com/en/api/messages#body-messages
 		var allMessages = arguments.chatRequest.getMessages();
-		var apiMessages = allMessages.filter( m => ( m.role ?: "" ) != "system" );
+		var apiMessages = toClaudeMessages( allMessages );
 		var systemMessages = allMessages
 			.filter( m => ( m.role ?: "" ) == "system" )
 			.map( m => toString( m.content ?: "" ) )
@@ -1022,6 +1022,23 @@ class extends="BaseService" implements="IAiChatService" {
 			"type" : "tool",
 			"name" : static.STRUCTURED_OUTPUT_TOOL
 		};
+	}
+
+	/**
+	 * Map the conversation onto Claude's `messages` array: system messages are dropped (they go in the
+	 * top level `system` field) and every other message keeps only `role` and `content`, the two fields
+	 * the Messages API accepts. Anything else is rejected with `messages.N.<key>: Extra inputs are not
+	 * permitted`, and the memories store a `timestamp` on every message, so without this any agent with
+	 * memory failed from its second turn on.
+	 *
+	 * @messages The chat request messages
+	 *
+	 * @return The messages to send to Claude
+	 */
+	private array function toClaudeMessages( required array messages ) {
+		return arguments.messages
+			.filter( m => ( m.role ?: "" ) != "system" )
+			.map( m => isStruct( m ) ? { "role": m.role ?: "", "content": m.content ?: "" } : m );
 	}
 
 	/**
