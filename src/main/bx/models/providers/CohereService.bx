@@ -160,7 +160,9 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService" 
 		}
 
 		// Seed the chat request with defaults
-		arguments.chatRequest.mergeServiceParams( static.DEFAULT_CHAT_PARAMS )
+		arguments.chatRequest
+			.mergeServiceParams( static.DEFAULT_CHAT_PARAMS )
+			.setApiKeyIfEmpty( getAPIKey() )
 		// Cohere has a different message format
 		// Extract the last message as the main message
 		var messages = arguments.chatRequest.getMessages();
@@ -646,7 +648,9 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService" 
 	@override
 	public function chatStream( required AiChatRequest chatRequest, required function callback, numeric interactionCount = 0 ){
 		// Seed the chat request with defaults
-		arguments.chatRequest.mergeServiceParams( static.DEFAULT_CHAT_PARAMS )
+		arguments.chatRequest
+			.mergeServiceParams( static.DEFAULT_CHAT_PARAMS )
+			.setApiKeyIfEmpty( getAPIKey() )
 		// Capture callback and chatRequest in local variables for closure scope
 		var userCallback = arguments.callback;
 		var thisChatRequest = arguments.chatRequest;

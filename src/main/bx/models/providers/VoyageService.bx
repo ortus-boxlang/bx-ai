@@ -44,11 +44,56 @@ class extends="BaseService" implements="IAiEmbeddingsService" {
 		return static.CAPABILITIES
 	}
 
+	/**
+	 * Create embeddings with the Voyage API, which takes and returns the OpenAI embeddings format.
+	 * Voyage only does embeddings, so this class extends BaseService and sends the request itself.
+	 *
+	 * @embeddingRequest The embedding request
+	 *
+	 * @throws ProviderError if the provider returns an error or a response without embeddings
+	 *
+	 * @return The embeddings according to the return format of the request
+	 */
 	@override
 	public function embeddings( required AiEmbeddingRequest embeddingRequest ){
-		// Set default embedding model if not specified
-		arguments.embeddingRequest.mergeServiceParams( static.DEFAULT_EMBED_PARAMS )
-		return super.embeddings( embeddingRequest )
+		arguments.embeddingRequest
+			.mergeServiceParams( static.DEFAULT_EMBED_PARAMS )
+			.setApiKeyIfEmpty( getAPIKey() )
+			.mergeServiceParams( variables.params )
+			.mergeServiceHeaders( variables.headers )
+
+		var dataPacket = {
+			"input" : arguments.embeddingRequest.getInput(),
+			"model" : arguments.embeddingRequest.getModel()
+		}.append( arguments.embeddingRequest.getParams() )
+
+		dataPacket = preRequest( arguments.embeddingRequest, dataPacket, "embeddings" )
+		var result = sendEmbeddingRequest( arguments.embeddingRequest, dataPacket )
+		result     = postResponse( arguments.embeddingRequest, dataPacket, result, "embeddings" )
+
+		// Voyage reports an error as { detail: "..." }
+		if( !isStruct( result ) || !result.keyExists( "data" ) ){
+			var errorMessage = isStruct( result ) ? ( result.detail ?: result.error ?: result ).toString() : toString( result )
+			writeLog( text: "Voyage embeddings error: #errorMessage#", type: "error", log: "ai" )
+			BoxAnnounce( "onAIError", {
+				error            : errorMessage,
+				errorMessage     : errorMessage,
+				provider         : this,
+				operation        : "embeddings",
+				embeddingRequest : arguments.embeddingRequest,
+				canRetry         : false
+			} )
+			throw( type: "ProviderError", message: errorMessage )
+		}
+
+		switch( arguments.embeddingRequest.getReturnFormat() ){
+			case "embeddings":
+				return result.data.map( item => item.embedding )
+			case "raw":
+				return result
+			case "first": default:
+				return result.data.first().embedding
+		}
 	}
 
 }

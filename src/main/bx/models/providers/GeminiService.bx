@@ -33,6 +33,8 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 	 */
 	static {
 		CAPABILITIES = [ "chat", "stream", "embeddings", "image", "speech", "speechStream", "transcription" ]
+		// Gemini reads the API key from this header. It is never put in a URL, which would end up in access logs.
+		API_KEY_HEADER = "x-goog-api-key"
 		DEFAULT_CHAT_PARAMS = {
 			// https://ai.google.dev/gemini-api/docs/quickstart
 			// according to the docs, this is the default model
@@ -83,8 +85,8 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 	 */
 
 	/**
-	 * Seed defaults, resolve the per-request URL (Gemini embeds model name + API key in the URL),
-	 * disable the Bearer auth header, then delegates to base.
+	 * Seed defaults, resolve the per-request URL (Gemini has the model name in the URL), send the key
+	 * in the x-goog-api-key header instead of a Bearer token, then delegates to base.
 	 * @see https://ai.google.dev/api/embeddings
 	 */
 	@override
@@ -93,13 +95,14 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 			.mergeServiceParams( static.DEFAULT_EMBED_PARAMS )
 			.setApiKeyIfEmpty( getAPIKey() )
 
-		// Bake model + key into the URL for this request (Gemini uses query-param auth)
+		// Bake the model into the URL for this request. The key never goes in a URL.
 		variables.embeddingsURL = getEmbeddingsURL()
-			.replace( '%MODEL%', arguments.embeddingRequest.getModel() )
-			& '?key=#arguments.embeddingRequest.getApiKey()#';
+			.replace( '%MODEL%', arguments.embeddingRequest.getModel() );
 
-		// No Authorization header — key is already in the URL
-		arguments.embeddingRequest.setSendAuthHeader( false );
+		// No Authorization header, Gemini reads the key from its own header
+		arguments.embeddingRequest
+			.addHeader( static.API_KEY_HEADER, arguments.embeddingRequest.getApiKey() )
+			.setSendAuthHeader( false );
 
 		return super.embeddings( arguments.embeddingRequest );
 	}
@@ -175,7 +178,9 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 	@override
 	public function chat( required AiChatRequest chatRequest, numeric interactionCount = 0 ){
 		// Seed the chat request with defaults
-		arguments.chatRequest.mergeServiceParams( static.DEFAULT_CHAT_PARAMS )
+		arguments.chatRequest
+			.mergeServiceParams( static.DEFAULT_CHAT_PARAMS )
+			.setApiKeyIfEmpty( getAPIKey() )
 		// We need to pre-process the messages to conform to the Gemini API
 		var dataPacket = {
 			"contents": arguments.chatRequest
@@ -196,16 +201,16 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 		}
 
 		// Update URL according to the model.
-		// The API key is Gemini's auth mechanism (query param), so it is kept in a REQUEST-LOCAL
-		// URL and handed straight to the transport. It is deliberately NOT written into
-		// variables.chatURL: that property is instance state on a long-lived shared service, so
-		// storing the key there would (a) leak it into the request log via getChatURL() and
-		// (b) let concurrent requests using different keys read each other's credentials.
+		// The API key travels in the x-goog-api-key header of THIS request, never in the URL:
+		// a URL ends up in proxy and access logs, and variables.chatURL is instance state on a
+		// long-lived shared service.
 		var modelChatURL   = getChatUrl().replace( '%MODEL%', chatRequest.getModel() );
-		var requestChatURL = modelChatURL & '?key=#chatRequest.getApiKey()#';
+		var requestChatURL = modelChatURL;
 		variables.chatURL  = modelChatURL;
-		// No auth header
-		arguments.chatRequest.setSendAuthHeader( false );
+		// No Authorization header, Gemini reads the key from its own header
+		arguments.chatRequest
+			.addHeader( static.API_KEY_HEADER, arguments.chatRequest.getApiKey() )
+			.setSendAuthHeader( false );
 
 		// -------------------------------------------------------------------------------------------
 		// --- Fire beforeLLMCall middleware ---
@@ -291,7 +296,9 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 	@override
 	public function chatStream( required AiChatRequest chatRequest, required function callback, numeric interactionCount = 0 ){
 		// Seed the chat request with defaults
-		arguments.chatRequest.mergeServiceParams( static.DEFAULT_CHAT_PARAMS )
+		arguments.chatRequest
+			.mergeServiceParams( static.DEFAULT_CHAT_PARAMS )
+			.setApiKeyIfEmpty( getAPIKey() )
 
 		var userCallback = arguments.callback;
 		var requestedModel = arguments.chatRequest.getModel();
@@ -316,18 +323,19 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 		}
 
 		// Update URL for Gemini streaming: use streamGenerateContent endpoint with alt=sse.
-		// As on the non-streaming path, the key-bearing URL stays request-local and only the
-		// key-free endpoint is stored on the shared instance (see the note in chat()).
+		// As on the non-streaming path, the key goes in a header and never in the URL.
 		var streamBaseURL = getChatUrl()
 			.replace( '%MODEL%', chatRequest.getModel() )
 			.replace( 'generateContent', 'streamGenerateContent' );
-		var streamingURL = streamBaseURL & '?key=#chatRequest.getApiKey()#&alt=sse';
+		var streamingURL = streamBaseURL & '?alt=sse';
 
 		// Set the key-free streaming endpoint for logging/introspection
 		variables.chatURL = streamBaseURL;
 
-		// No auth header for Gemini
-		arguments.chatRequest.setSendAuthHeader( false );
+		// No Authorization header, Gemini reads the key from its own header
+		arguments.chatRequest
+			.addHeader( static.API_KEY_HEADER, arguments.chatRequest.getApiKey() )
+			.setSendAuthHeader( false );
 		var geminiUsage = { "promptTokens": 0, "completionTokens": 0, "totalTokens": 0, "raw": {} };
 		// Accumulate the streamed assistant text so afterLLMCall middleware can inspect it
 		var geminiContent = "";
@@ -420,7 +428,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 		var model     = arguments.speechRequest.getModel();
 		var voiceName = arguments.speechRequest.hasVoice() ? arguments.speechRequest.getVoice() : ( arguments.speechRequest.getParams().voice ?: "Kore" );
 		var ttsBase   = len( arguments.speechRequest.getBaseURL() ) ? reReplace( arguments.speechRequest.getBaseURL(), "/+$", "" ) & "/models/%MODEL%:generateContent" : variables.ttsURL
-		var ttsURL    = ttsBase.replace( '%MODEL%', model ) & "?key=#arguments.speechRequest.getApiKey()#";
+		var ttsURL    = ttsBase.replace( '%MODEL%', model );
 
 		var dataPacket = {
 			"contents"       : [ { "parts": [ { "text": arguments.speechRequest.getText() } ] } ],
@@ -442,6 +450,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 			attempt++;
 			bx:http url=ttsURL method="post" result="ttsResult" timeout=arguments.speechRequest.getTimeout(){
 				bx:httpParam type="header" name="content-type" value="application/json";
+				bx:httpParam type="header" name=static.API_KEY_HEADER value=arguments.speechRequest.getApiKey();
 				bx:httpParam type="body" value=jsonSerialize( dataPacket );
 			}
 			var retryable = static.TTS_RETRYABLE_STATUS.contains( val( ttsResult.statusCode ) );
@@ -526,7 +535,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 
 		var headers = {
 			"content-type"   : "application/json",
-			"x-goog-api-key" : arguments.speechRequest.getApiKey()
+			"#static.API_KEY_HEADER#" : arguments.speechRequest.getApiKey()
 		}
 		headers.append( arguments.speechRequest.getHeaders(), true )
 
@@ -596,7 +605,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 			.setApiKeyIfEmpty( getAPIKey() );
 
 		var model  = arguments.transcriptionRequest.getModel();
-		var sttURL = variables.sttURL.replace( '%MODEL%', model ) & "?key=#arguments.transcriptionRequest.getApiKey()#";
+		var sttURL = variables.sttURL.replace( '%MODEL%', model );
 
 		// Resolve audio source to base64
 		var base64Audio = "";
@@ -618,6 +627,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 
 		bx:http url=sttURL method="post" result="sttResult" timeout=arguments.transcriptionRequest.getTimeout(){
 			bx:httpParam type="header" name="content-type" value="application/json";
+			bx:httpParam type="header" name=static.API_KEY_HEADER value=arguments.transcriptionRequest.getApiKey();
 			bx:httpParam type="body" value=jsonSerialize( dataPacket );
 		}
 
@@ -653,7 +663,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 			.setApiKeyIfEmpty( getAPIKey() )
 
 		var model    = arguments.imageRequest.getModel()
-		var imageURL = variables.imageURL.replace( '%MODEL%', model ) & "?key=#arguments.imageRequest.getApiKey()#"
+		var imageURL = variables.imageURL.replace( '%MODEL%', model )
 
 		// Map size to aspect ratio for Gemini image_config
 		var sizeToAspect = {
@@ -713,6 +723,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 			timeout = arguments.imageRequest.getTimeout()
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
+			bx:httpParam type="header" name=static.API_KEY_HEADER value=arguments.imageRequest.getApiKey();
 			bx:httpParam type="body" value=jsonSerialize( dataPacket );
 		}
 
