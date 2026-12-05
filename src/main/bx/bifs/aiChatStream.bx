@@ -79,7 +79,12 @@ class {
 		arguments.options = profiled.options
 
 		// Merge options: MODULE_SETTINGS first, then DEFAULT_OPTIONS fills in gaps
+		// The module apiKey is not copied: it would beat the provider's own key. aiService() falls back to it.
+		var callHasApiKey = arguments.options.keyExists( "apiKey" )
 		arguments.options.append( static.MODULE_SETTINGS, false );
+		if( !callHasApiKey ){
+			arguments.options.delete( "apiKey" )
+		}
 		// Profiles hold env var names and are never copied into a request
 		arguments.options.delete( "profiles" );
 		arguments.options.append( static.DEFAULT_OPTIONS, false );

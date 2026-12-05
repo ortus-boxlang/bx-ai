@@ -198,11 +198,19 @@ abstract class{
 	 * @return Merged options struct with all defaults applied
 	 */
 	struct function prepareOptions( struct options = {}, struct methodDefaults = {} ) {
-		return {}
+		var prepared = {}
 			// Start with module settings (lowest priority)
 			.append( static.MODULE_SETTINGS, true )
 			// Apply method-specific defaults (middle priority)
 			.append( arguments.methodDefaults, true )
+
+		// The module apiKey is never seeded into a request: a request key beats the key of the service,
+		// so it would be sent to every provider in place of that provider's own key. A request only carries
+		// a key the caller passed. Otherwise the service resolves it: its own key, then <PROVIDER>_API_KEY,
+		// then the module apiKey as the last fallback (see aiService()).
+		prepared.delete( "apiKey" )
+
+		return prepared
 			// Apply user options (highest priority)
 			.append( arguments.options, true )
 			// Profiles hold env var names (or keys), they are never copied into a request
