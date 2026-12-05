@@ -70,42 +70,42 @@ import ortus.boxlang.runtime.scopes.VariablesScope;
 public class ProviderDataLeakTest extends BaseIntegrationTest {
 
 	/** Providers with a chat or embeddings endpoint. Speech only providers and the mock are out of scope */
-	private static final List<String>		PROVIDERS		= List.of(
+	private static final List<String>			PROVIDERS			= List.of(
 	    "openai", "claude", "gemini", "cohere", "deepseek", "grok", "groq", "huggingface", "minimax", "mistral",
 	    "ollama", "openrouter", "perplexity", "cloudflare", "docker", "openai-compatible", "voyage", "bedrock"
 	);
 
 	/** How the key reaches the call */
-	private static final List<String>		SCENARIOS		= List.of( "explicit", "convention", "globalOnly" );
+	private static final List<String>			SCENARIOS			= List.of( "explicit", "convention", "globalOnly" );
 
 	/** The entry points */
-	private static final List<String>		PATHS			= List.of(
+	private static final List<String>			PATHS				= List.of(
 	    "aiChat", "aiChatStream", "service.chat", "service.chatStream", "aiModel.run", "aiAgent.run", "aiEmbed"
 	);
 
-	private static final String				GLOBAL_PROVIDER	= "openai";
-	private static final String				STUB_SETTING	= "BXAI_LEAK_STUB";
+	private static final String					GLOBAL_PROVIDER		= "openai";
+	private static final String					STUB_SETTING		= "BXAI_LEAK_STUB";
 
 	/** Headers every HTTP client sends, they carry nothing of ours */
-	private static final Set<String>		TRANSPORT_HEADERS	= Set.of(
+	private static final Set<String>			TRANSPORT_HEADERS	= Set.of(
 	    "host", "content-length", "content-type", "accept", "accept-encoding", "connection", "user-agent", "http2-settings", "upgrade",
 	    "transfer-encoding"
 	);
 
 	/** Canary name to value. Names go in the report, values never do */
-	private static final Map<String, String>	canaries		= new LinkedHashMap<>();
-	private static final List<Capture>			captures		= new CopyOnWriteArrayList<>();
-	private static final List<Capture>			redirected		= new CopyOnWriteArrayList<>();
-	private static final List<Finding>			findings		= new CopyOnWriteArrayList<>();
+	private static final Map<String, String>	canaries			= new LinkedHashMap<>();
+	private static final List<Capture>			captures			= new CopyOnWriteArrayList<>();
+	private static final List<Capture>			redirected			= new CopyOnWriteArrayList<>();
+	private static final List<Finding>			findings			= new CopyOnWriteArrayList<>();
 	/** provider|scenario|path to the error of a call that sent nothing */
-	private static final Map<String, String>	silentCalls		= new TreeMap<>();
+	private static final Map<String, String>	silentCalls			= new TreeMap<>();
 	private static final Map<String, String>	skippedProviders	= new TreeMap<>();
-	private static final List<String>			notes			= new CopyOnWriteArrayList<>();
+	private static final List<String>			notes				= new CopyOnWriteArrayList<>();
 
 	private static HttpServer					stub;
 	private static HttpServer					otherHost;
 	private static String						stubURL;
-	private static volatile String[]			currentTag		= { "", "", "" };
+	private static volatile String[]			currentTag			= { "", "", "" };
 	/** The module settings as they were before this class changed them */
 	private static Object						settingsBackup;
 
@@ -585,8 +585,9 @@ public class ProviderDataLeakTest extends BaseIntegrationTest {
 			judge( tagged ).stream().filter( finding -> !finding.canary().equals( "NO_CREDENTIAL_SENT" ) ).forEach( carried::add );
 		}
 		notes.add( "Redirect to another origin: " + ( redirected.isEmpty() ? "not followed" : "followed" )
-		    + ( carried.isEmpty() ? ", no canary arrived there" : ", arrived there: "
-		        + carried.stream().map( finding -> finding.canary() + " in " + finding.where() ).distinct().collect( Collectors.joining( ", " ) ) )
+		    + ( carried.isEmpty() ? ", no canary arrived there"
+		        : ", arrived there: "
+		            + carried.stream().map( finding -> finding.canary() + " in " + finding.where() ).distinct().collect( Collectors.joining( ", " ) ) )
 		    + ( error.isEmpty() ? "" : " (the call ended with: " + firstLine( error ) + ")" ) );
 		assertWithMessage( "Canaries that followed a redirect to another origin" )
 		    .that( carried.stream().map( finding -> finding.canary() + " in " + finding.where() ).distinct().toList() ).isEmpty();
@@ -637,8 +638,9 @@ public class ProviderDataLeakTest extends BaseIntegrationTest {
 
 		report.append( "\n## Leaks\n\n" );
 		Set<String> leakLines = findings.stream().filter( finding -> finding.severity().equals( "LEAK" ) )
-		    .map( finding -> "| " + finding.provider() + " | " + finding.scenario() + " | " + finding.path() + " | " + finding.canary() + " | " + finding.where()
-		        + " |" )
+		    .map(
+		        finding -> "| " + finding.provider() + " | " + finding.scenario() + " | " + finding.path() + " | " + finding.canary() + " | " + finding.where()
+		            + " |" )
 		    .collect( Collectors.toCollection( LinkedHashSet::new ) );
 		if ( leakLines.isEmpty() ) {
 			report.append( "None.\n" );
