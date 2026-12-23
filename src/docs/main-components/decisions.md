@@ -55,7 +55,7 @@ aiDecide( new ContactTriage() ).run( message )
 
 | Provider     | Default model          | Key                                              | Images |
 |--------------|------------------------|--------------------------------------------------|--------|
-| `novita`     | `JEV_113_INPUT`        | `NOVITA_API_KEY`                                 | with `autotrust/jev-27b-vl` |
+| `novita`     | `jev-1.14`             | `NOVITA_API_KEY`                                 | with `autotrust/jev-27b-vl` |
 | `openrouter` | `~typesafe/jev-latest` | `OPENROUTER_API_KEY`                             | no     |
 | `typesafe`   | `jev-latest`           | `TYPESAFE_API_KEY`                               | no     |
 | `perplexity` | `pplx-decider-latest`  | `PERPLEXITY_API_KEY`                             | no     |

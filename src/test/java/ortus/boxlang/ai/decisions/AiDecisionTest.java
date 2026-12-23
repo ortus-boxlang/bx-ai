@@ -71,7 +71,7 @@ public class AiDecisionTest extends BaseIntegrationTest {
 	public void testFallbackAndCache() {
 		run( """
 		     import bxModules.bxai.models.providers.MockService;
-		     // groq has no decision capability, so the mock answers
+		     // groq is refused for lacking the decision capability, so the mock answers
 		     result = aiDecide().provider( "groq", { providerOptions: { mockAnswers: { ok: 1 } } } ).fallback( "mock" )
 		         .yesNo( "ok", "OK?" ).run( "x" ).getProvider()
 
@@ -235,6 +235,52 @@ public class AiDecisionTest extends BaseIntegrationTest {
 		assertThat( get( "suspended" ) ).isEqualTo( true );
 		assertThat( get( "dropsWhileSuspended" ) ).isEqualTo( 0 );
 		assertThat( get( "dropsAfterApproval" ) ).isEqualTo( 1 );
+	}
+
+	@DisplayName( "A provider that only inherits decide() is refused before anything is sent" )
+	@Test
+	public void testInheritedProvidersAreRefused() {
+		run( """
+		     sent = 0
+		     listener = ( data ) => { sent++ }
+		     boxRegisterInterceptor( listener, "onAIDecisionRequest" )
+		     messages = []
+		     for( providerName in [ "groq", "deepseek", "mistral" ] ){
+		         try {
+		             aiDecide().provider( providerName, { apiKey: "secret", decisionURL: "http://127.0.0.1:1" } ).yesNo( "a", "b" ).run( "x" )
+		         } catch( any e ){
+		             messages.append( e.message )
+		         }
+		     }
+		     try {
+		         aiService( "groq", { apiKey: "secret" } ).decide( new bxModules.bxai.models.requests.AiDecisionRequest( "x", { a: { type: "boolean", instructions: "b" } } ) )
+		     } catch( any e ){
+		         messages.append( e.message )
+		     }
+		     boxUnregisterInterceptor( listener, "onAIDecisionRequest" )
+		     refused = messages.filter( m => m contains "Unsupported capability" ).len()
+		     """ );
+		assertThat( get( "refused" ) ).isEqualTo( 4 );
+		assertThat( get( "sent" ) ).isEqualTo( 0 );
+	}
+
+	@DisplayName( "An empty model param means the provider's default model" )
+	@Test
+	public void testEmptyModelUsesDefault() {
+		run( """
+		     models = {}
+		     listener = ( data ) => { models[ data.provider.getName() ] = data.dataPacket.model }
+		     boxRegisterInterceptor( listener, "onAIDecisionRequest" )
+		     for( providerName in [ "openai", "openrouter", "perplexity", "typesafe", "novita" ] ){
+		         try {
+		             aiDecide( params: { model: "" }, options: { provider: providerName, apiKey: "test", decisionURL: "http://127.0.0.1:1" } )
+		                 .yesNo( "a", "b" ).run( "x" )
+		         } catch( any e ){}
+		     }
+		     boxUnregisterInterceptor( listener, "onAIDecisionRequest" )
+		     sentModels = [ models.OpenAI, models.OpenRouter, models.Perplexity, models.TypeSafe, models.Novita ].toList()
+		     """ );
+		assertThat( get( "sentModels" ) ).isEqualTo( "gpt-6-luna,~typesafe/jev-latest,pplx-decider-latest,jev-latest,jev-1.14" );
 	}
 
 }

@@ -290,7 +290,8 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		}
 
 		var service = aiService( arguments.options.provider, arguments.options )
-		if( !isInstanceOf( service, "IAiDecisionService" ) ){
+		// Not isInstanceOf(): subclasses of OpenAIService inherit its interfaces but not the endpoint
+		if( !service.hasCapability( "decision" ) ){
 			throw(
 				type    : "UnsupportedCapability",
 				message : "Unsupported capability: provider [#service.getName()#] does not support decisions. Use a provider that implements IAiDecisionService."

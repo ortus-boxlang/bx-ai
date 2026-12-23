@@ -965,11 +965,12 @@ abstract class implements="IAiService" {
 	 * are chat params, so only the provider's own settings params are applied.
 	 */
 	private void function prepareDecision( required AiDecisionRequest decisionRequest, required string defaultModel ){
+		var requestedModel = arguments.decisionRequest.getParams().model ?: ""
 		arguments.decisionRequest
 			.setApiKeyIfEmpty( getAPIKey() )
 			.mergeServiceParams( getProviderSettings().params )
 			.mergeServiceHeaders( variables.headers )
-			.setModelIfEmpty( arguments.decisionRequest.getParams().model ?: arguments.defaultModel )
+			.setModelIfEmpty( len( requestedModel ) ? requestedModel : arguments.defaultModel )
 	}
 
 	private any function buildDecisionResponse(

@@ -13,7 +13,7 @@
  * governing permissions and limitations under the License.
  * ----------------------------------------------------------------------------------
  * Novita AI decision models.
- * - Jev (default model JEV_113_INPUT) answers many questions per call
+ * - Jev (jev-1.14 by default, or jev-1.13) answers many questions per call
  * - AutoTrust JEV-27B-VL (model autotrust/jev-27b-vl) answers one per call and reads images
  *   https://docs.novita.ai/api-reference/model-apis-jev-27b-vl-decide
  *
@@ -26,7 +26,7 @@ class extends="BaseService" implements="IAiDecisionService" {
 
 	static {
 		CAPABILITIES  = [ "decision" ]
-		DEFAULT_MODEL = "JEV_113_INPUT"
+		DEFAULT_MODEL = "jev-1.14"
 	}
 
 	function init(){
