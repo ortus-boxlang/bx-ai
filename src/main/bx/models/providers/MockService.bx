@@ -49,9 +49,10 @@
  *   ] )
  *   answer = mock.chat( aiChatRequest( "What's the weather?", { tools: [ weatherTool ] } ) )
  */
+import bxModules.bxai.models.providers.capabilities.IAiDecisionService;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 
-class extends="OpenAIService" {
+class extends="OpenAIService" implements="IAiDecisionService" {
 
 	/**
 	 * The scripted response queue for this instance
@@ -67,7 +68,7 @@ class extends="OpenAIService" {
 	 * Static defaults
 	 */
 	static {
-		CAPABILITIES = [ "chat", "stream" ]
+		CAPABILITIES = [ "chat", "stream", "decision" ]
 		DEFAULT_CHAT_PARAMS = {
 			"model" : "mock-model"
 		}
@@ -360,6 +361,47 @@ class extends="OpenAIService" {
 				"total_tokens"      : int( ( promptChars + completionChars ) / 4 )
 			}
 		}
+	}
+
+	/**
+	 * Scripted decisions, no HTTP. Pass the answers in the providerOptions.mockAnswers option:
+	 * { questionName : probability | choiceName | score | { refusal: true } }. A question without a
+	 * scripted answer is answered "no", with the first choice, or with score 0.
+	 */
+	public any function decide( required AiDecisionRequest decisionRequest ){
+		var scripted  = arguments.decisionRequest.getProviderOptions().mockAnswers ?: {}
+		var questions = arguments.decisionRequest.getQuestions()
+		var answers   = {}
+
+		if( arguments.decisionRequest.getProviderOptions().mockFailure ?: false ){
+			throw( type: "AiDecisionError", message: "Scripted mock failure" )
+		}
+
+		for( var questionName in questions ){
+			var question = questions[ questionName ]
+			var given    = scripted.keyExists( questionName ) ? scripted[ questionName ] : javacast( "null", "" )
+
+			if( !isNull( given ) && isStruct( given ) && ( given.refusal ?: false ) ){
+				answers[ questionName ] = { "type" : "refusal" }
+			} else if( question.type == "boolean" ){
+				answers[ questionName ] = { "type" : "boolean", "probability" : isNull( given ) ? 0 : given }
+			} else if( question.type == "choice" ){
+				var choice        = isNull( given ) ? structKeyArray( question.criteria ).first().toString() : given
+				var probabilities = {}
+				probabilities[ choice ] = 1
+				answers[ questionName ] = { "type" : "choice", "choice" : choice, "confidence" : 1, "probabilities" : probabilities }
+			} else {
+				answers[ questionName ] = { "type" : "score", "score" : isNull( given ) ? 0 : given, "confidence" : 1, "probabilities" : {} }
+			}
+		}
+
+		recordRequest( {
+			"model"     : arguments.decisionRequest.getModel(),
+			"state"     : arguments.decisionRequest.getState(),
+			"questions" : questions
+		} )
+
+		return buildDecisionResponse( arguments.decisionRequest, answers, "mock-decision", {}, {} )
 	}
 
 }

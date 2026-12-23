@@ -1,0 +1,89 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * Runs a decision over labelled samples and reports how often it was right.
+ *
+ * @since 3.9.0
+ */
+class {
+
+	function init( required any decision, required array samples ){
+		variables.decision = arguments.decision
+		variables.samples  = arguments.samples
+		variables.cutoff   = 0.5
+		return this
+	}
+
+	/**
+	 * The probability from which a boolean counts as yes
+	 */
+	function threshold( required numeric value ){
+		variables.cutoff = arguments.value
+		return this
+	}
+
+	/**
+	 * Run every sample and return
+	 * { total, correct, accuracy, questions: { name: { total, correct, accuracy, falsePositives, falseNegatives } }, failures: [] }
+	 */
+	struct function report(){
+		var summary = { "total" : 0, "correct" : 0, "accuracy" : 0, "questions" : {}, "failures" : [] }
+
+		for( var sample in variables.samples ){
+			var result = variables.decision.run( sample.input )
+
+			for( var questionName in sample.expected ){
+				var name     = questionName.toString()
+				var expected = sample.expected[ name ]
+				if( !summary.questions.keyExists( name ) ){
+					summary.questions[ name ] = { "total" : 0, "correct" : 0, "accuracy" : 0, "falsePositives" : 0, "falseNegatives" : 0 }
+				}
+				var tally    = summary.questions[ name ]
+				var actual   = "unanswered"
+				var isRight  = false
+
+				if( result.isAnswered( name ) ){
+					var answer = result.getAnswer( name )
+					if( answer.type == "boolean" ){
+						actual  = result.isYes( name, variables.cutoff )
+						isRight = actual == expected
+						if( !isRight ){
+							tally[ actual ? "falsePositives" : "falseNegatives" ]++
+						}
+					} else if( answer.type == "choice" ){
+						actual  = answer.choice
+						isRight = actual == expected
+					} else {
+						actual  = answer.score
+						isRight = round( actual ) == expected
+					}
+				}
+
+				tally.total++
+				summary.total++
+				if( isRight ){
+					tally.correct++
+					summary.correct++
+				} else {
+					summary.failures.append( { "input" : sample.input, "question" : name, "expected" : expected, "actual" : actual } )
+				}
+				tally.accuracy = tally.correct / tally.total
+			}
+		}
+
+		summary.accuracy = summary.total ? summary.correct / summary.total : 0
+		return summary
+	}
+
+}

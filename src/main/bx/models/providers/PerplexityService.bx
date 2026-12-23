@@ -13,15 +13,16 @@
  * governing permissions and limitations under the License.
  * ----------------------------------------------------------------------------------
  */
+import bxModules.bxai.models.providers.capabilities.IAiDecisionService;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 
-class extends="OpenAIService" implements="IAiChatService" {
+class extends="OpenAIService" implements="IAiChatService, IAiDecisionService" {
 
 	/**
 	 * Static defaults
 	 */
 	static {
-		CAPABILITIES = [ "chat", "stream" ]
+		CAPABILITIES = [ "chat", "stream", "decision" ]
 		DEFAULT_CHAT_PARAMS = {
 			// https://docs.perplexity.ai/getting-started/models
 			// according to the docs, this is the default model
@@ -55,6 +56,17 @@ class extends="OpenAIService" implements="IAiChatService" {
 		// Seed the chat request with defaults
 		arguments.chatRequest.mergeServiceParams( static.DEFAULT_CHAT_PARAMS )
 		return super.chatStream( arguments.chatRequest, arguments.callback )
+	}
+
+	/**
+	 * Answer typed questions with a decision model
+	 */
+	public any function decide( required AiDecisionRequest decisionRequest ){
+		return decideSystemOne(
+			arguments.decisionRequest,
+			variables.options.decisionURL ?: "https://api.perplexity.ai/v1/decisions",
+			"pplx-decider-latest"
+		)
 	}
 
 }

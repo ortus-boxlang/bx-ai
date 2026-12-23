@@ -30,6 +30,7 @@
  * - embeddingsURL : The embeddings endpoint URL
  * - params        : Default request parameters
  */
+import bxModules.bxai.models.decisions.DecisionProtocol;
 import bxModules.bxai.models.util.SchemaBuilder;
 import bxModules.bxai.models.security.PromptSecurity;
 import bxModules.bxai.models.transformers.JSONExtractorTransformer;
@@ -141,6 +142,9 @@ abstract class implements="IAiService" {
 		}
 		if ( isInstanceOf( this, "IAiEmbeddingsService" ) ) {
 			caps.append( "embeddings" )
+		}
+		if ( isInstanceOf( this, "IAiDecisionService" ) ) {
+			caps.append( "decision" )
 		}
 		if ( isInstanceOf( this, "IAudioService" ) ) {
 			caps.append( "transcribe" )
@@ -908,6 +912,178 @@ abstract class implements="IAiService" {
 		BoxAnnounce( "onAIEmbedResponse", iData );
 
 		return iData.response;
+	}
+
+	/**
+	 * Run a decision against a System One compatible endpoint
+	 *
+	 * @decisionRequest The decision request
+	 * @decisionUrl The endpoint
+	 * @defaultModel The model when the request names none
+	 * @bodyModel The model name to send in the body when it differs from the model name
+	 *
+	 * @return An AiDecisionResponse
+	 */
+	private any function decideSystemOne(
+		required AiDecisionRequest decisionRequest,
+		required string decisionUrl,
+		required string defaultModel,
+		string bodyModel = ""
+	){
+		prepareDecision( arguments.decisionRequest, arguments.defaultModel )
+
+		if( !arguments.decisionRequest.getImages().isEmpty() ){
+			throw( type: "UnsupportedCapability", message: "Unsupported capability: provider [#getName()#] does not support images in decisions." )
+		}
+
+		var dataPacket = DecisionProtocol::toSystemOne( arguments.decisionRequest )
+		if( len( arguments.bodyModel ) ){
+			dataPacket.model = arguments.bodyModel
+		}
+		dataPacket.append( arguments.decisionRequest.getParams().filter( ( key, value ) => key != "model" ), false )
+		dataPacket = preRequest( arguments.decisionRequest, dataPacket, "decision" )
+
+		var response = sendDecisionRequest( arguments.decisionRequest, dataPacket, arguments.decisionUrl )
+		// Cloudflare's REST API wraps the payload in { result, success }
+		var payload  = response.keyExists( "answers" ) ? response : ( response.result ?: {} )
+
+		if( !payload.keyExists( "answers" ) ){
+			throw( type: "AiDecisionError", message: "Provider [#getName()#] returned no answers: #jsonSerialize( response )#" )
+		}
+
+		return buildDecisionResponse(
+			arguments.decisionRequest,
+			DecisionProtocol::fromSystemOne( payload.answers ),
+			payload.model ?: arguments.decisionRequest.getModel(),
+			payload.usage ?: {},
+			response
+		)
+	}
+
+	/**
+	 * Apply the service key, headers and params to a decision request. The service wide params
+	 * are chat params, so only the provider's own settings params are applied.
+	 */
+	private void function prepareDecision( required AiDecisionRequest decisionRequest, required string defaultModel ){
+		arguments.decisionRequest
+			.setApiKeyIfEmpty( getAPIKey() )
+			.mergeServiceParams( getProviderSettings().params )
+			.mergeServiceHeaders( variables.headers )
+			.setModelIfEmpty( arguments.decisionRequest.getParams().model ?: arguments.defaultModel )
+	}
+
+	private any function buildDecisionResponse(
+		required AiDecisionRequest decisionRequest,
+		required struct answers,
+		required string model,
+		required struct usage,
+		required any raw
+	){
+		var promptTokens     = arguments.usage.input_tokens ?: arguments.usage.prompt_tokens ?: 0
+		var completionTokens = arguments.usage.output_tokens ?: arguments.usage.completion_tokens ?: 0
+
+		BoxAnnounce( "onAITokenCount", {
+			"provider"         : this,
+			"operation"        : "decision",
+			"model"            : arguments.model,
+			"promptTokens"     : promptTokens,
+			"completionTokens" : completionTokens,
+			"totalTokens"      : promptTokens + completionTokens,
+			"aiRequest"        : arguments.decisionRequest,
+			"usage"            : arguments.usage,
+			"tenantId"         : arguments.decisionRequest.getTenantId(),
+			"usageMetadata"    : arguments.decisionRequest.getUsageMetadata(),
+			"providerOptions"  : arguments.decisionRequest.getProviderOptions(),
+			"timestamp"        : now()
+		} )
+
+		return new bxModules.bxai.models.responses.AiDecisionResponse(
+			answers  = arguments.answers,
+			model    = arguments.model,
+			provider = getProviderId(),
+			usage    = arguments.usage,
+			raw      = arguments.raw
+		)
+	}
+
+	/**
+	 * The HTTP transport of decisions
+	 */
+	private struct function sendDecisionRequest(
+		required AiDecisionRequest decisionRequest,
+		required struct dataPacket,
+		required string decisionUrl
+	){
+		BoxAnnounce( "onAIDecisionRequest", {
+			"dataPacket"      : arguments.dataPacket,
+			"decisionRequest" : arguments.decisionRequest,
+			"provider"        : this
+		} )
+
+		if( arguments.decisionRequest.getLogRequest() ){
+			writeLog( text: "Decision request to #arguments.decisionUrl#: #jsonSerialize( arguments.dataPacket )#", type: "info", log: "ai" )
+		}
+		if( arguments.decisionRequest.getLogRequestToConsole() ){
+			println( jsonSerialize( arguments.dataPacket ) )
+		}
+
+		bx:http
+			url     = arguments.decisionUrl
+			method  = "post"
+			result  = "decisionResult"
+			charset = "utf-8"
+			timeout = arguments.decisionRequest.getTimeout()
+		{
+			bx:httpParam type="header" name="content-type" value="application/json";
+			if( arguments.decisionRequest.getSendAuthHeader() ){
+				bx:httpParam type="header" name="Authorization" value="Bearer #arguments.decisionRequest.getApiKey()#";
+			}
+			for( var thisHeader in arguments.decisionRequest.getHeaders() ){
+				bx:httpParam type="header" name="#thisHeader#" value="#arguments.decisionRequest.getHeaders()[ thisHeader ]#";
+			}
+			bx:httpParam type="body" value=jsonSerialize( arguments.dataPacket );
+		}
+
+		if( arguments.decisionRequest.getLogResponse() ){
+			writeLog( text: "Decision response: #decisionResult.filecontent#", type: "info", log: "ai" )
+		}
+		if( arguments.decisionRequest.getLogResponseToConsole() ){
+			println( decisionResult.filecontent )
+		}
+
+		var status = val( decisionResult.statusCode )
+		if( status == 429 ){
+			BoxAnnounce( "onAIRateLimitHit", {
+				"provider"   : this,
+				"operation"  : "decision",
+				"statusCode" : status,
+				"errorData"  : { "message" : decisionResult.filecontent },
+				"retryAfter" : firstHeaderValue( decisionResult.responseheader[ "retry-after" ] ?: "" )
+			} )
+		}
+
+		if( status < 200 || status >= 300 || !isJSON( decisionResult.filecontent ) ){
+			BoxAnnounce( "onAIError", {
+				"errorMessage" : decisionResult.filecontent,
+				"provider"     : this,
+				"operation"    : "decision",
+				"aiRequest"    : arguments.decisionRequest,
+				"canRetry"     : status == 429 || status >= 500
+			} )
+			throw(
+				type    : "AiDecisionError",
+				message : "Decision request to [#getName()#] failed with status [#decisionResult.statusCode#]: #decisionResult.filecontent#"
+			)
+		}
+
+		var response = jsonDeserialize( decisionResult.filecontent )
+		BoxAnnounce( "onAIDecisionResponse", {
+			"decisionRequest" : arguments.decisionRequest,
+			"response"        : response,
+			"rawResponse"     : decisionResult,
+			"provider"        : this
+		} )
+		return response
 	}
 
 	/**

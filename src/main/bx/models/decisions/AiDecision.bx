@@ -1,0 +1,461 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * A fluent, reusable and pipeable decision. Build it once, run it against any content:
+ *
+ * aiDecide().provider( "novita" ).yesNo( "isSpam", "Is this spam?" ).run( message )
+ *
+ * @since 3.9.0
+ */
+import bxModules.bxai.models.runnables.AiBaseRunnable;
+import bxModules.bxai.models.requests.AiDecisionRequest;
+import bxModules.bxai.models.responses.AiDecisionResponse;
+import bxModules.bxai.models.util.ProfileResolver;
+
+class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
+
+	property name="questions" type="struct";
+	property name="fallbackProviders" type="array";
+	property name="consensusProviders" type="array";
+	property name="images" type="array";
+	property name="cacheMinutes" type="numeric" default=0;
+
+	static {
+		MODULE_SETTINGS = getModuleInfo( "bxai" ).settings
+		DEFAULT_LEVELS  = [ "not at all", "slightly", "moderately", "very", "extremely" ]
+		MAX_CHOICES     = 255
+	}
+
+	function init(){
+		variables.name               = ""
+		variables.defaultParams      = {}
+		variables.defaultOptions     = {}
+		variables.questions          = {}
+		variables.fallbackProviders  = []
+		variables.consensusProviders = []
+		variables.images             = []
+		variables.cacheMinutes       = 0
+		configure()
+		return this
+	}
+
+	/**
+	 * Override in subclasses (see AiDecisionSet) to declare questions
+	 */
+	function configure(){
+	}
+
+	// ==================== Fluent configuration ====================
+
+	function provider( required string name, struct options = {} ){
+		variables.defaultOptions.append( arguments.options, true )
+		variables.defaultOptions.provider = arguments.name
+		return this
+	}
+
+	function model( required string name ){
+		variables.defaultParams.model = arguments.name
+		return this
+	}
+
+	/**
+	 * Providers to try, in order, when the first one fails
+	 */
+	function fallback( required any providers ){
+		variables.fallbackProviders = isArray( arguments.providers ) ? arguments.providers : listToArray( arguments.providers )
+		return this
+	}
+
+	/**
+	 * Ask several providers and combine their probabilities
+	 */
+	function consensus( required array providers ){
+		variables.consensusProviders = arguments.providers
+		return this
+	}
+
+	function timeout( required numeric seconds ){
+		variables.defaultOptions.timeout = arguments.seconds
+		return this
+	}
+
+	/**
+	 * Cache identical decisions for this many minutes
+	 */
+	function cacheFor( required numeric minutes ){
+		variables.cacheMinutes = arguments.minutes
+		return this
+	}
+
+	/**
+	 * Judge an image too: a URL or a data URI. Only some providers support images.
+	 */
+	function image( required string source ){
+		variables.images.append( arguments.source )
+		return this
+	}
+
+	// ==================== Questions ====================
+
+	function ask( required string name, required struct question ){
+		variables.questions[ arguments.name ] = arguments.question
+		return this
+	}
+
+	function yesNo( required string name, required string instructions, struct criteria ){
+		var question = { "type" : "boolean", "instructions" : arguments.instructions }
+		if( !isNull( arguments.criteria ) ){
+			question[ "criteria" ] = arguments.criteria
+		}
+		return ask( arguments.name, question )
+	}
+
+	function choice( required string name, required string instructions, required any options ){
+		return ask( arguments.name, { "type" : "choice", "instructions" : arguments.instructions, "criteria" : arguments.options } )
+	}
+
+	function score( required string name, required string instructions, array levels ){
+		return ask( arguments.name, {
+			"type"         : "score",
+			"instructions" : arguments.instructions,
+			"criteria"     : arguments.levels ?: static.DEFAULT_LEVELS
+		} )
+	}
+
+	// ==================== Execution ====================
+
+	/**
+	 * Answer the questions about the input
+	 */
+	public any function run( any input = "", struct params = {}, struct options = {} ){
+		return decideWith( variables.questions, arguments.input, getMergedParams( arguments.params ), getMergedOptions( arguments.options ) )
+	}
+
+	public void function stream(
+		required function onChunk,
+		any input = "",
+		struct params = {},
+		struct options = {}
+	){
+		arguments.onChunk( run( arguments.input, arguments.params, arguments.options ), { step : "decision" } )
+	}
+
+	// ==================== Collections ====================
+
+	/**
+	 * Keep the items for which the answer to the question is yes
+	 */
+	array function filter( required array items, required string question, numeric threshold = 0.5 ){
+		var threshold_ = arguments.threshold
+		var answers    = decideEach( arguments.items, { "match" : { "type" : "boolean", "instructions" : arguments.question } } )
+		return arguments.items.filter( ( item, index ) => answers[ index ].isYes( "match", threshold_ ) )
+	}
+
+	/**
+	 * Sort the items from the highest score to the lowest
+	 */
+	array function rank( required array items, required string question, array levels ){
+		var answers = decideEach( arguments.items, { "rank" : {
+			"type"         : "score",
+			"instructions" : arguments.question,
+			"criteria"     : arguments.levels ?: static.DEFAULT_LEVELS
+		} } )
+		var scored = []
+		for( var i = 1; i <= arguments.items.len(); i++ ){
+			scored.append( { "index" : i, "score" : answers[ i ].getScore( "rank" ) } )
+		}
+		scored.sort( ( first, second ) => compare( second.score, first.score ) )
+		var source = arguments.items
+		return scored.map( entry => source[ entry.index ] )
+	}
+
+	/**
+	 * Pick the best candidate for the input. Candidates are strings, agents, tools or structs with a name.
+	 */
+	any function pick( required array candidates, required string question, any input = "" ){
+		if( arguments.candidates.len() < 2 ){
+			return arguments.candidates.first()
+		}
+		if( arguments.candidates.len() > static.MAX_CHOICES ){
+			throw( type: "InvalidArgument", message: "pick() takes at most #static.MAX_CHOICES# candidates." )
+		}
+		var choices = {}
+		var byName  = {}
+		for( var candidate in arguments.candidates ){
+			var described               = describeCandidate( candidate )
+			choices[ described.name ]   = described.description
+			byName[ described.name ]    = candidate
+		}
+		var result = decideWith(
+			{ "pick" : { "type" : "choice", "instructions" : arguments.question, "criteria" : choices } },
+			len( toStateValue( arguments.input ) ) ? arguments.input : arguments.question,
+			getMergedParams(),
+			getMergedOptions()
+		)
+		return byName[ result.getChoice( "pick" ) ]
+	}
+
+	/**
+	 * Keep only the tools that are relevant to the request
+	 */
+	array function selectTools( required any input, required array tools, numeric threshold = 0.5 ){
+		var request_   = toStateValue( arguments.input )
+		var threshold_ = arguments.threshold
+		var states     = arguments.tools.map( tool => ( { "request" : request_, "tool" : describeCandidate( tool ) } ) )
+		var answers    = decideEach( states, { "relevant" : {
+			"type"         : "boolean",
+			"instructions" : "Is this tool needed to fulfil the request?"
+		} } )
+		return arguments.tools.filter( ( tool, index ) => answers[ index ].isYes( "relevant", threshold_ ) )
+	}
+
+	/**
+	 * Route the input to one of several runnables or closures
+	 */
+	function branch( required string question, required struct branches ){
+		return new bxModules.bxai.models.decisions.AiDecisionBranch( this, arguments.question, arguments.branches )
+	}
+
+	/**
+	 * Measure the answers against labelled samples: [ { input, expected : { questionName : value } } ]
+	 */
+	function evals( required array samples ){
+		return new bxModules.bxai.models.decisions.AiDecisionEvals( this, arguments.samples )
+	}
+
+	// ==================== Internals ====================
+
+	/**
+	 * Answer a set of questions with this decision's providers and settings
+	 */
+	any function decideWith( required struct questions, required any input, required struct params, required struct options ){
+		if( variables.consensusProviders.len() ){
+			return decideByConsensus( arguments.questions, arguments.input, arguments.params, arguments.options )
+		}
+
+		var resolved = resolveDefaults( arguments.params, arguments.options )
+		var chain    = [ resolved.options.provider ].append( variables.fallbackProviders, true )
+		var failure  = ""
+
+		for( var i = 1; i <= chain.len(); i++ ){
+			var callParams  = duplicate( resolved.params )
+			var callOptions = duplicate( resolved.options )
+			// The model and the key belong to the first provider only
+			if( i > 1 ){
+				callParams.delete( "model" )
+				callOptions.delete( "apiKey" )
+				callOptions.provider = chain[ i ]
+			}
+
+			// Invalid questions are a programming error and are never retried on another provider
+			var decisionRequest = new AiDecisionRequest( toStateValue( arguments.input ), arguments.questions, callParams, callOptions, variables.images )
+
+			try {
+				return decideOnce( decisionRequest, callOptions )
+			} catch( any e ){
+				failure = e
+				writeLog( text: "Decision with provider [#chain[ i ]#] failed: #e.message#", type: "warning", log: "ai" )
+			}
+		}
+
+		throw( object: failure )
+	}
+
+	private any function decideOnce( required any decisionRequest, required struct options ){
+		var cacheKey = ""
+		if( variables.cacheMinutes > 0 ){
+			cacheKey = "bxai-decision-" & hash( jsonSerialize( [
+				arguments.options.provider,
+				arguments.decisionRequest.getModel(),
+				arguments.decisionRequest.getState(),
+				arguments.decisionRequest.getQuestions(),
+				arguments.decisionRequest.getParams(),
+				arguments.decisionRequest.getImages()
+			] ), "SHA-256" )
+			var cached = cache().get( cacheKey )
+			if( cached.isPresent() ){
+				return cached.get()
+			}
+		}
+
+		var service = aiService( arguments.options.provider, arguments.options )
+		if( !isInstanceOf( service, "IAiDecisionService" ) ){
+			throw(
+				type    : "UnsupportedCapability",
+				message : "Unsupported capability: provider [#service.getName()#] does not support decisions. Use a provider that implements IAiDecisionService."
+			)
+		}
+
+		BoxAnnounce( "beforeAIDecide", { "decisionRequest" : arguments.decisionRequest, "service" : service } )
+		var result = service.decide( arguments.decisionRequest )
+		BoxAnnounce( "afterAIDecide", { "decisionRequest" : arguments.decisionRequest, "service" : service, "result" : result } )
+
+		if( len( cacheKey ) ){
+			cache().set( cacheKey, result, createTimespan( 0, 0, variables.cacheMinutes, 0 ) )
+		}
+		return result
+	}
+
+	/**
+	 * The call wins, then options.profile, then the decisions settings, then the default provider
+	 */
+	private struct function resolveDefaults( required struct params, required struct options ){
+		var callParams  = duplicate( arguments.params )
+		var callOptions = duplicate( arguments.options )
+
+		if( len( callOptions.profile ?: "" ) ){
+			var profiled = ProfileResolver::apply( callOptions.profile, callParams, callOptions )
+			callParams   = profiled.params
+			callOptions  = profiled.options
+		}
+
+		var decisionSettings = static.MODULE_SETTINGS.decisions ?: {}
+		if( !len( callOptions.provider ?: "" ) && len( decisionSettings.defaultProvider ?: "" ) ){
+			callOptions.provider = decisionSettings.defaultProvider
+			if( !len( callOptions.apiKey ?: "" ) ){
+				if( len( decisionSettings.defaultApiKey ?: "" ) ){
+					callOptions.apiKey = decisionSettings.defaultApiKey
+				} else if( callOptions.provider != static.MODULE_SETTINGS.provider ){
+					callOptions.apiKey = ""
+				}
+			}
+			if( !len( callParams.model ?: "" ) && len( decisionSettings.defaultModel ?: "" ) ){
+				callParams.model = decisionSettings.defaultModel
+			}
+		}
+
+		if( !len( callOptions.provider ?: "" ) ){
+			callOptions = ProfileResolver::applyFor( {}, callOptions ).options
+		}
+		if( !len( callOptions.provider ?: "" ) ){
+			callOptions.provider = static.MODULE_SETTINGS.provider
+		}
+		callOptions.delete( "profile" )
+		callOptions.delete( "profiles" )
+
+		return { "params" : callParams, "options" : callOptions }
+	}
+
+	private any function decideByConsensus( required struct questions, required any input, required struct params, required struct options ){
+		var responses = []
+		var failure   = ""
+		for( var providerName in variables.consensusProviders ){
+			var callParams  = duplicate( arguments.params )
+			var callOptions = duplicate( arguments.options )
+			callParams.delete( "model" )
+			callOptions.delete( "apiKey" )
+			callOptions.provider = providerName
+			var decisionRequest = new AiDecisionRequest( toStateValue( arguments.input ), arguments.questions, callParams, callOptions, variables.images )
+			try {
+				responses.append( decideOnce( decisionRequest, callOptions ) )
+			} catch( any e ){
+				failure = e
+				writeLog( text: "Consensus provider [#providerName#] failed: #e.message#", type: "warning", log: "ai" )
+			}
+		}
+		if( responses.isEmpty() ){
+			throw( object: failure )
+		}
+		return combine( arguments.questions, responses )
+	}
+
+	private any function combine( required struct questions, required array responses ){
+		var answers = {}
+		for( var questionName in arguments.questions ){
+			var given = []
+			for( var response in arguments.responses ){
+				if( response.isAnswered( questionName ) ){
+					given.append( response.getAnswer( questionName ) )
+				}
+			}
+			if( given.isEmpty() ){
+				answers[ questionName ] = { "type" : "refusal" }
+				continue
+			}
+			var answerType = given[ 1 ].type
+			if( answerType == "boolean" ){
+				answers[ questionName ] = { "type" : "boolean", "probability" : average( given.map( a => a.probability ) ) }
+				continue
+			}
+
+			var probabilities = {}
+			for( var answer in given ){
+				for( var option in answer.probabilities ){
+					probabilities[ option ] = ( probabilities[ option ] ?: 0 ) + answer.probabilities[ option ] / given.len()
+				}
+			}
+			var entry = { "type" : answerType, "probabilities" : probabilities, "confidence" : average( given.map( a => a.confidence ) ) }
+			if( answerType == "score" ){
+				entry[ "score" ] = average( given.map( a => a.score ) )
+			} else {
+				var best = ""
+				for( var option in probabilities ){
+					if( !len( best ) || probabilities[ option ] > probabilities[ best ] ){
+						best = option.toString()
+					}
+				}
+				entry[ "choice" ]     = best
+				entry[ "confidence" ] = probabilities[ best ]
+			}
+			answers[ questionName ] = entry
+		}
+		return new AiDecisionResponse( answers = answers, model = "consensus", provider = "consensus" )
+	}
+
+	private numeric function average( required array values ){
+		return arguments.values.reduce( ( total, value ) => total + value, 0 ) / arguments.values.len()
+	}
+
+	/**
+	 * One decision per item, in parallel, answered in the order of the items
+	 */
+	private array function decideEach( required array items, required struct questions ){
+		var questions_ = arguments.questions
+		var params_    = getMergedParams()
+		var options_   = getMergedOptions()
+		return arguments.items
+			.map( item => {
+				var current = item
+				return asyncRun( () => decideWith( questions_, current, params_, options_ ), "io-tasks" )
+			} )
+			.map( future => future.get() )
+	}
+
+	/**
+	 * Text and data are judged as they are, documents by their content
+	 */
+	private any function toStateValue( required any input ){
+		if( isObject( arguments.input ) && structKeyExists( arguments.input, "getContent" ) ){
+			return arguments.input.getContent()
+		}
+		return arguments.input
+	}
+
+	private struct function describeCandidate( required any candidate ){
+		if( isSimpleValue( arguments.candidate ) ){
+			return { "name" : toString( arguments.candidate ), "description" : toString( arguments.candidate ) }
+		}
+		var candidateName = ""
+		var description   = ""
+		if( isObject( arguments.candidate ) ){
+			candidateName = structKeyExists( arguments.candidate, "getAgentName" ) ? arguments.candidate.getAgentName() : arguments.candidate.getName()
+			description   = structKeyExists( arguments.candidate, "getDescription" ) ? arguments.candidate.getDescription() : ""
+		} else {
+			candidateName = arguments.candidate.name
+			description   = arguments.candidate.description ?: ""
+		}
+		return { "name" : candidateName, "description" : len( description ) ? description : candidateName }
+	}
+
+}

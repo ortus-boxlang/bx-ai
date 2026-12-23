@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🥊 Added
+
+- **Decisions with `aiDecide()`.** Typed yes/no, choice and score questions answered with probabilities by decision models, with a fluent reusable builder that is also a runnable, and `AiDecisionSet` classes. See `src/docs/main-components/decisions.md`.
+- **New `decision` capability** (`IAiDecisionService`) on Novita, OpenRouter, TypeSafe, Perplexity, Cloudflare, OpenAI and the mock provider. `novita` and `typesafe` are new providers.
+- `fallback()`, `consensus()`, `cacheFor()`, `branch()`, `filter()`, `rank()`, `pick()`, `selectTools()` and `evals()` on a decision.
+- `DecisionGuardMiddleware` checks agent input, tool calls and output, with human review, shadow mode and an audit trail.
+- New settings block `decisions` and events `beforeAIDecide`, `afterAIDecide`, `onAIDecisionRequest`, `onAIDecisionResponse`, `onAIDecisionGuard`.
+
 ### 🐛 Fixed
 
 - **A provider is no longer sent the module `apiKey` in place of its own key.** Every request was seeded with the module level `apiKey`, and a key on the request beats the key of the service. So with a global `apiKey` set, a call to any other provider sent that key in its auth header (`Authorization`, `x-api-key` for Claude, the URL for Gemini), even when `<PROVIDER>_API_KEY` was set or a key was passed to `aiService()`. This reached `aiChat()`, `aiChatStream()`, `aiEmbed()` and a service called with `aiChatRequest()`. A request now only carries a key the caller passed in its options. Otherwise the service resolves it as documented: its own key, then `<PROVIDER>_API_KEY`, then the module `apiKey` as the last fallback. Nothing changes for a provider that has no key of its own. `GeminiService` and `CohereService` chat now also take the key of their service, which they only got from that seeding before.

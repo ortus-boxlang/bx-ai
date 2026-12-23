@@ -1,0 +1,102 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * Routes an input to the branch a decision model picks. Branches are runnables (agents, models,
+ * pipelines) or closures, optionally wrapped as { description, run }.
+ *
+ * @since 3.9.0
+ */
+class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
+
+	property name="decision";
+	property name="question" type="string";
+	property name="branches" type="struct";
+	property name="fallbackBranch";
+	property name="requiredConfidence" type="numeric" default=0;
+
+	function init( required any decision, required string question, required struct branches ){
+		variables.name               = ""
+		variables.defaultParams      = {}
+		variables.defaultOptions     = {}
+		variables.decision           = arguments.decision
+		variables.question           = arguments.question
+		variables.branches           = arguments.branches
+		variables.requiredConfidence = 0
+		return this
+	}
+
+	/**
+	 * Where to go when the model is not confident enough or does not answer
+	 */
+	function otherwise( required any target ){
+		variables.fallbackBranch = arguments.target
+		return this
+	}
+
+	function minConfidence( required numeric confidence ){
+		variables.requiredConfidence = arguments.confidence
+		return this
+	}
+
+	public any function run( any input = "", struct params = {}, struct options = {} ){
+		var choices = {}
+		for( var branchName in variables.branches ){
+			choices[ branchName ] = describe( branchName.toString(), variables.branches[ branchName ] )
+		}
+
+		var result = variables.decision.decideWith(
+			{ "branch" : { "type" : "choice", "instructions" : variables.question, "criteria" : choices } },
+			arguments.input,
+			variables.decision.getMergedParams(),
+			variables.decision.getMergedOptions()
+		)
+
+		var confident = result.isAnswered( "branch" ) && result.getConfidence( "branch" ) >= variables.requiredConfidence
+		if( confident && variables.branches.keyExists( result.getChoice( "branch" ) ) ){
+			var target = variables.branches[ result.getChoice( "branch" ) ]
+		} else if( !isNull( variables.fallbackBranch ) ){
+			var target = variables.fallbackBranch
+		} else {
+			throw( type: "DecisionUnanswered", message: "No branch was confidently chosen and there is no otherwise() branch." )
+		}
+
+		if( isStruct( target ) && !isObject( target ) ){
+			target = target.run
+		}
+		if( isClosure( target ) || isCustomFunction( target ) ){
+			return target( arguments.input )
+		}
+		return target.run( arguments.input, arguments.params, arguments.options )
+	}
+
+	public void function stream(
+		required function onChunk,
+		any input = "",
+		struct params = {},
+		struct options = {}
+	){
+		arguments.onChunk( run( arguments.input, arguments.params, arguments.options ), { step : "branch" } )
+	}
+
+	private string function describe( required string branchName, required any target ){
+		if( isStruct( arguments.target ) && !isObject( arguments.target ) ){
+			return arguments.target.description ?: arguments.branchName
+		}
+		if( isObject( arguments.target ) && structKeyExists( arguments.target, "getDescription" ) && len( arguments.target.getDescription() ) ){
+			return arguments.target.getDescription()
+		}
+		return arguments.branchName
+	}
+
+}

@@ -1,0 +1,117 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * The answers to a decision.
+ *
+ * Every answer is provider neutral:
+ * - boolean : { type, probability }
+ * - choice  : { type, choice, confidence, probabilities: { option : probability } }
+ * - score   : { type, score, confidence, probabilities: { level : probability } }
+ * - refusal : { type }  the provider declined: the question counts as not answered
+ *
+ * @since 3.9.0
+ */
+import bxModules.bxai.models.decisions.DecisionMatch;
+
+class extends="AiBaseResponse" {
+
+	property name="answers" type="struct";
+	property name="usage" type="struct";
+	property name="raw";
+
+	function init(
+		struct answers = {},
+		string model = "",
+		string provider = "",
+		struct usage = {},
+		any raw = {}
+	){
+		super.init( model = arguments.model, provider = arguments.provider )
+		variables.answers = arguments.answers
+		variables.usage   = arguments.usage
+		variables.raw     = arguments.raw
+		return this
+	}
+
+	/**
+	 * Was the question answered (present and not refused)
+	 */
+	boolean function isAnswered( required string name ){
+		return variables.answers.keyExists( arguments.name ) && variables.answers[ arguments.name ].type != "refusal"
+	}
+
+	/**
+	 * The answer of a question
+	 *
+	 * @throws DecisionUnanswered when the provider did not answer it
+	 */
+	struct function getAnswer( required string name ){
+		if( !isAnswered( arguments.name ) ){
+			throw( type: "DecisionUnanswered", message: "The question [#arguments.name#] was not answered by [#variables.provider#]." )
+		}
+		return variables.answers[ arguments.name ]
+	}
+
+	/**
+	 * For a boolean: the probability of yes. With an option: the probability of that choice.
+	 */
+	numeric function getProbability( required string name, string option ){
+		var answer = getAnswer( arguments.name )
+		if( !isNull( arguments.option ) ){
+			return answer.probabilities[ arguments.option ] ?: 0
+		}
+		if( answer.type == "boolean" ){
+			return answer.probability
+		}
+		if( answer.type == "choice" ){
+			return answer.probabilities[ answer.choice ] ?: answer.confidence
+		}
+		throw( type: "InvalidArgument", message: "Pass an option to get a probability from the score question [#arguments.name#]." )
+	}
+
+	boolean function isYes( required string name, numeric threshold = 0.5 ){
+		return getProbability( arguments.name ) >= arguments.threshold
+	}
+
+	string function getChoice( required string name ){
+		return getAnswer( arguments.name ).choice
+	}
+
+	numeric function getScore( required string name ){
+		return getAnswer( arguments.name ).score
+	}
+
+	/**
+	 * How sure the model is. For booleans it is the probability of the more likely side.
+	 */
+	numeric function getConfidence( required string name ){
+		var answer = getAnswer( arguments.name )
+		if( answer.type == "boolean" ){
+			return max( answer.probability, 1 - answer.probability )
+		}
+		return answer.confidence
+	}
+
+	/**
+	 * Act on an answer: result.match( "isSpam" ).above( 0.9, drop ).above( 0.5, tag ).otherwise( send )
+	 */
+	DecisionMatch function match( required string name ){
+		return new DecisionMatch( this, arguments.name )
+	}
+
+	struct function toStruct(){
+		return getBaseStruct().append( { "answers" : variables.answers, "usage" : variables.usage } )
+	}
+
+}

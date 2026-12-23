@@ -1,0 +1,186 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * Guards an agent with a decision model. It scores the input, every tool call and the model output
+ * for risk, then allows, asks a human (suspend) or rejects.
+ *
+ * new DecisionGuardMiddleware().using( "novita" ).checkTools( "Is this call destructive?" )
+ *
+ * - A failed or refused check is never an allow: it asks a human.
+ * - shadow() records what would happen without blocking anything.
+ * - Every check is announced as onAIDecisionGuard and kept in getAuditTrail().
+ * - A suspended tool call is resumed with agent.resume(). A suspended input cannot be resumed.
+ * - Output is checked on non streaming calls only.
+ *
+ * @since 3.9.0
+ */
+import bxModules.bxai.models.middleware.AiMiddlewareResult;
+import bxModules.bxai.models.decisions.AiDecision;
+
+class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
+
+	property name="auditTrail" type="array";
+
+	function init(){
+		variables.name            = "DecisionGuardMiddleware"
+		variables.description     = "Checks agent input, tool calls and output with a decision model"
+		variables.auditTrail      = []
+		variables.decision        = new AiDecision()
+		variables.inputQuestion   = ""
+		variables.toolQuestion    = ""
+		variables.outputQuestion  = ""
+		variables.reviewThreshold = 0.5
+		variables.rejectThreshold = 0.9
+		variables.isShadow        = false
+		return this
+	}
+
+	function using( required string provider, struct options = {} ){
+		variables.decision.provider( arguments.provider, arguments.options )
+		return this
+	}
+
+	/**
+	 * Use a preconfigured decision (model, fallback, timeout, cache...)
+	 */
+	function withDecision( required any decision ){
+		variables.decision = arguments.decision
+		return this
+	}
+
+	/**
+	 * Each question is a yes/no question where yes means risky
+	 */
+	function checkInput( required string question ){
+		variables.inputQuestion = arguments.question
+		return this
+	}
+
+	function checkTools( required string question ){
+		variables.toolQuestion = arguments.question
+		return this
+	}
+
+	function checkOutput( required string question ){
+		variables.outputQuestion = arguments.question
+		return this
+	}
+
+	function reviewAbove( required numeric threshold ){
+		variables.reviewThreshold = arguments.threshold
+		return this
+	}
+
+	function rejectAbove( required numeric threshold ){
+		variables.rejectThreshold = arguments.threshold
+		return this
+	}
+
+	function shadow( boolean enabled = true ){
+		variables.isShadow = arguments.enabled
+		return this
+	}
+
+	// ==================== Hooks ====================
+
+	AiMiddlewareResult function beforeAgentRun( required struct context ){
+		if( !len( variables.inputQuestion ) ){
+			return AiMiddlewareResult.continue()
+		}
+		var verdict = assess( "input", variables.inputQuestion, arguments.context.input )
+		if( verdict.action == "reject" ){
+			return AiMiddlewareResult.cancel( verdict.reason )
+		}
+		if( verdict.action == "review" ){
+			return AiMiddlewareResult.suspend( { "reason" : verdict.reason, "stage" : "input" } )
+		}
+		return AiMiddlewareResult.continue()
+	}
+
+	AiMiddlewareResult function beforeToolCall( required struct context ){
+		if( !len( variables.toolQuestion ) ){
+			return AiMiddlewareResult.continue()
+		}
+		var toolName = arguments.context.toolName ?: arguments.context.tool.getName()
+		var verdict  = assess(
+			"tool",
+			variables.toolQuestion,
+			{ "tool" : toolName, "arguments" : arguments.context.toolArgs ?: {} },
+			toolName
+		)
+		if( verdict.action == "reject" ){
+			return AiMiddlewareResult.reject( verdict.reason )
+		}
+		if( verdict.action == "review" ){
+			return AiMiddlewareResult.suspend( { "reason" : verdict.reason, "toolName" : toolName } )
+		}
+		return AiMiddlewareResult.continue()
+	}
+
+	any function wrapLLMCall( required struct context, required function handler ){
+		var result = arguments.handler()
+		if( !len( variables.outputQuestion ) || isNull( result.choices ) ){
+			return result
+		}
+		for( var choice in result.choices ){
+			var content = choice.message.content ?: ""
+			if( !isSimpleValue( content ) || !len( content ) ){
+				continue
+			}
+			var verdict = assess( "output", variables.outputQuestion, content )
+			// There is no way to pause a finished answer, so both levels withhold it
+			if( verdict.action != "allow" ){
+				choice.message.content = "[Response withheld: #verdict.reason#]"
+			}
+		}
+		return result
+	}
+
+	// ==================== Internals ====================
+
+	private struct function assess( required string stage, required string question, required any state, string toolName = "" ){
+		var entry = {
+			"stage"       : arguments.stage,
+			"toolName"    : arguments.toolName,
+			"question"    : arguments.question,
+			"probability" : -1,
+			"action"      : "review",
+			"reason"      : "",
+			"shadow"      : variables.isShadow,
+			"timestamp"   : now()
+		}
+
+		try {
+			var result = variables.decision.decideWith(
+				{ "risk" : { "type" : "boolean", "instructions" : arguments.question } },
+				arguments.state,
+				variables.decision.getMergedParams(),
+				variables.decision.getMergedOptions()
+			)
+			entry.probability = result.getProbability( "risk" )
+			entry.action      = entry.probability >= variables.rejectThreshold
+				? "reject"
+				: ( entry.probability >= variables.reviewThreshold ? "review" : "allow" )
+			entry.reason      = "Decision guard: [#arguments.question#] scored #entry.probability#"
+		} catch( any e ){
+			entry.reason = "Decision guard could not check this #arguments.stage#: #e.message#"
+		}
+
+		variables.auditTrail.append( entry )
+		BoxAnnounce( "onAIDecisionGuard", duplicate( entry ) )
+
+		return variables.isShadow ? { "action" : "allow", "reason" : entry.reason } : entry
+	}
+
+}

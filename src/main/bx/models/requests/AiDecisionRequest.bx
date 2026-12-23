@@ -1,0 +1,116 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * A decision request: the content to judge (state) and the typed questions about it.
+ *
+ * Questions are provider neutral: { name : { type, instructions, criteria } }
+ * - boolean (alias noul) : criteria is optional, { true: "...", false: "..." }
+ * - choice : criteria is a struct of { option : description } or an array of options
+ * - score  : criteria is an array of levels, lowest first
+ *
+ * @since 3.9.0
+ */
+class extends="AiBaseRequest" {
+
+	property name="state" default="";
+	property name="questions" type="struct";
+	property name="images" type="array";
+
+	function init(
+		any state = "",
+		struct questions = {},
+		struct params = {},
+		struct options = {},
+		array images = []
+	){
+		super.init()
+
+		arguments.options = prepareOptions( arguments.options, { returnFormat: "response" } )
+
+		variables.state                = arguments.state
+		variables.questions            = normalizeQuestions( arguments.questions )
+		variables.images               = arguments.images
+		variables.params               = duplicate( arguments.params )
+		variables.provider             = arguments.options.provider ?: ""
+		variables.apiKey               = arguments.options.apiKey ?: ""
+		variables.logRequest           = arguments.options.logRequest ?: false
+		variables.logRequestToConsole  = arguments.options.logRequestToConsole ?: false
+		variables.logResponse          = arguments.options.logResponse ?: false
+		variables.logResponseToConsole = arguments.options.logResponseToConsole ?: false
+		variables.model                = arguments.params.model ?: ""
+		variables.timeout              = arguments.options.timeout ?: 30
+		variables.providerOptions      = arguments.options.providerOptions ?: {}
+		variables.tenantId             = arguments.options.tenantId ?: ""
+		variables.usageMetadata        = arguments.options.usageMetadata ?: {}
+		return this
+	}
+
+	/**
+	 * Validate the questions and put them in one canonical shape
+	 */
+	private struct function normalizeQuestions( required struct questions ){
+		if( structIsEmpty( arguments.questions ) ){
+			throw( type: "InvalidArgument", message: "A decision needs at least one question." )
+		}
+
+		var normalized = {}
+		for( var questionName in arguments.questions ){
+			var question     = arguments.questions[ questionName ]
+			var questionType = lcase( question.type ?: "" )
+			var instructions = question.instructions ?: question.question ?: ""
+
+			if( questionType == "noul" || questionType == "predicate" ){
+				questionType = "boolean"
+			}
+			if( !listFind( "boolean,choice,score", questionType ) ){
+				throw( type: "InvalidArgument", message: "Question [#questionName#] has an unsupported type [#questionType#]. Use boolean, choice or score." )
+			}
+			if( !len( instructions ) ){
+				throw( type: "InvalidArgument", message: "Question [#questionName#] needs instructions." )
+			}
+
+			var entry = { "type" : questionType, "instructions" : instructions }
+
+			if( questionType == "choice" ){
+				var choices = {}
+				var given   = question.criteria ?: {}
+				if( isArray( given ) ){
+					for( var option in given ){
+						choices[ option ] = option
+					}
+				} else {
+					for( var option in given ){
+						choices[ option ] = given[ option ]
+					}
+				}
+				if( structCount( choices ) < 2 ){
+					throw( type: "InvalidArgument", message: "Choice question [#questionName#] needs at least two options." )
+				}
+				entry[ "criteria" ] = choices
+			} else if( questionType == "score" ){
+				var levels = question.criteria ?: []
+				if( !isArray( levels ) || levels.len() < 2 ){
+					throw( type: "InvalidArgument", message: "Score question [#questionName#] needs an array of at least two levels." )
+				}
+				entry[ "criteria" ] = levels
+			} else if( question.keyExists( "criteria" ) ){
+				entry[ "criteria" ] = question.criteria
+			}
+
+			normalized[ questionName ] = entry
+		}
+		return normalized
+	}
+
+}

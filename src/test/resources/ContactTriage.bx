@@ -1,0 +1,11 @@
+/**
+ * A decision set used by AiDecisionTest
+ */
+class extends="bxModules.bxai.models.decisions.AiDecisionSet" {
+
+	function configure(){
+		yesNo( "isSpam", "Is this spam?" )
+		choice( "intent", "What do they want?", [ "sales", "support", "other" ] )
+	}
+
+}

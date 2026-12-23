@@ -13,18 +13,19 @@
  * governing permissions and limitations under the License.
  * ----------------------------------------------------------------------------------
  */
+import bxModules.bxai.models.providers.capabilities.IAiDecisionService;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.providers.capabilities.IAiEmbeddingsService;
 import bxModules.bxai.models.providers.capabilities.IAiImageService;
 import bxModules.bxai.models.responses.AiImageResponse;
 
-class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, IAiImageService" {
+class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, IAiImageService, IAiDecisionService" {
 
 	/**
 	 * Static defaults
 	 */
 	static {
-		CAPABILITIES = [ "chat", "stream", "embeddings", "image" ]
+		CAPABILITIES = [ "chat", "stream", "embeddings", "image", "decision" ]
 		DEFAULT_CHAT_PARAMS = {
 			// https://openrouter.ai/docs/quickstart
 			// according to the docs, this is the default model
@@ -79,6 +80,17 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 	public AiImageResponse function generateImage( required AiImageRequest imageRequest ){
 		arguments.imageRequest.mergeServiceParams( static.DEFAULT_IMAGE_PARAMS )
 		return sendImageRequest( arguments.imageRequest, variables.imageURL )
+	}
+
+	/**
+	 * Answer typed questions with a decision model
+	 */
+	public any function decide( required AiDecisionRequest decisionRequest ){
+		return decideSystemOne(
+			arguments.decisionRequest,
+			variables.options.decisionURL ?: "https://openrouter.ai/api/v1/decisions",
+			"~typesafe/jev-latest"
+		)
 	}
 
 }
