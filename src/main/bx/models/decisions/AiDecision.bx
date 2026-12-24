@@ -56,6 +56,8 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		DEFAULT_CONCURRENCY = 10
 		DEFAULT_LEVELS  = [ "not at all", "slightly", "moderately", "very", "extremely" ]
 		MAX_CHOICES     = 255
+		// Options that belong to one provider's account: they never follow a change of provider
+		PROVIDER_KEYS   = [ "apiKey", "decisionURL", "baseURL", "headers", "accountId" ]
 	}
 
 	/**
@@ -92,6 +94,9 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	 * @return This decision, for chaining
 	 */
 	function provider( required string name, struct options = {} ){
+		if( len( variables.defaultOptions.provider ?: "" ) && variables.defaultOptions.provider != arguments.name ){
+			variables.defaultOptions = withoutProviderKeys( variables.defaultOptions )
+		}
 		variables.defaultOptions.append( arguments.options, true )
 		variables.defaultOptions.provider = arguments.name
 		return this
@@ -200,11 +205,50 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	 *
 	 * @param source A URL or a data URI
 	 *
-	 * @return This decision, for chaining
+	 * @return A copy of this decision with the image, so a reused decision never collects images
 	 */
 	function image( required string source ){
+		var withImage = copy()
+		withImage.addImage( arguments.source )
+		return withImage
+	}
+
+	/**
+	 * Add an image to this decision itself, for configure() of a decision set
+	 *
+	 * @param source A URL or a data URI
+	 *
+	 * @return This decision, for chaining
+	 */
+	function addImage( required string source ){
 		variables.images.append( arguments.source )
 		return this
+	}
+
+	/**
+	 * A copy that can be changed without changing this decision
+	 *
+	 * @return The copy
+	 */
+	function copy(){
+		return duplicate( this )
+	}
+
+	/**
+	 * Merge the options of a run over the ones of this decision. A run that names another provider
+	 * does not get this decision's key or endpoint.
+	 *
+	 * @param options Request options for this run
+	 *
+	 * @return The merged options
+	 */
+	public struct function getMergedOptions( struct options = {} ){
+		var own = duplicate( variables.defaultOptions )
+		if( len( arguments.options.provider ?: "" ) && len( own.provider ?: "" ) && arguments.options.provider != own.provider ){
+			own = withoutProviderKeys( own )
+		}
+		own.append( arguments.options, true )
+		return own
 	}
 
 	// ==================== Questions ====================
@@ -493,16 +537,45 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	 * @return A scrubbed copy of the options
 	 */
 	private struct function optionsForOtherProvider( required struct options, required string providerName ){
-		var result = duplicate( arguments.options )
-		for( var key in [ "apiKey", "decisionURL", "baseURL", "headers" ] ){
-			result.delete( key )
-		}
+		var result = withoutProviderKeys( arguments.options )
 		// An empty key makes aiService() use <PROVIDER>_API_KEY only
 		if( arguments.providerName != static.MODULE_SETTINGS.provider ){
 			result.apiKey = ""
 		}
 		result.provider = arguments.providerName
 		return result
+	}
+
+	/**
+	 * The options without the key and endpoint of a provider
+	 *
+	 * @param options Request options
+	 *
+	 * @return A scrubbed copy
+	 */
+	private struct function withoutProviderKeys( required struct options ){
+		var result = duplicate( arguments.options )
+		for( var key in static.PROVIDER_KEYS ){
+			result.delete( key )
+		}
+		return result
+	}
+
+	/**
+	 * The options of a decision that routes for someone else, such as branch(). Keys and endpoints
+	 * of the caller are for the step that follows, not for this decision, unless they name its provider.
+	 *
+	 * @param options Options of the caller
+	 *
+	 * @return The options to judge with
+	 */
+	function getClassifierOptions( required struct options ){
+		var callOptions = arguments.options
+		if( !len( callOptions.provider ?: "" ) || callOptions.provider != ( variables.defaultOptions.provider ?: "" ) ){
+			callOptions = withoutProviderKeys( callOptions )
+			callOptions.delete( "provider" )
+		}
+		return getMergedOptions( callOptions )
 	}
 
 	/**
@@ -750,9 +823,33 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 			futures.append( decideLater( questions_, arguments.items[ i ], params_, options_, permits ) )
 		}
 		for( var future in futures ){
-			answers.append( future.get() )
+			try {
+				answers.append( future.get() )
+			} catch( any e ){
+				// The same error the first item throws, not the wrappers of the executor
+				throw( object: unwrapAsync( e ) )
+			}
 		}
 		return answers
+	}
+
+	/**
+	 * The error thrown inside an async task
+	 *
+	 * @param error What future.get() threw
+	 *
+	 * @return The cause of the ExecutionException, or the error itself
+	 */
+	private any function unwrapAsync( required any error ){
+		var cause = arguments.error
+		while( !isNull( cause.getCause() ) ){
+			var isWrapper = isInstanceOf( cause, "java.util.concurrent.ExecutionException" )
+			cause = cause.getCause()
+			if( isWrapper ){
+				return cause
+			}
+		}
+		return arguments.error
 	}
 
 	/**

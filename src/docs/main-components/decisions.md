@@ -84,6 +84,8 @@ aiDecide().provider( "perplexity" )
 	.run( "Return request photo" )
 ```
 
+`image()` returns a copy of the decision, so each run sends only its own images. To give a decision set a fixed image, call `addImage()` in `configure()`.
+
 A data URI works with every provider in the table above. A URL only works where the provider fetches it (OpenAI and some OpenRouter models). Perplexity, Cloudflare and TypeSafe fail with a clear error for a URL: the module never downloads it for you.
 
 **TypeSafe images are in beta.** They are sent behind TypeSafe's `TypeSafe-Danger-Zone-Images` header, PNG and JPEG only, and may change.

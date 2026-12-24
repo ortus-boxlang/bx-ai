@@ -71,6 +71,10 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	 */
 	property name="auditTrail" type="array";
 
+	static {
+		WITHHELD = "[Response withheld by the decision guard]"
+	}
+
 	/**
 	 * Create a guard with no checks, reviewing from 0.5 and rejecting from 0.9
 	 */
@@ -258,10 +262,13 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 				var text    = isSimpleValue( content )
 					? content
 					: parts.filter( part => isStruct( part ) && part.keyExists( "text" ) ).map( part => part.text ).toList( char( 10 ) )
-				if( len( text ) ){
-					var guarded = guardText( text )
-					if( guarded != text ){
-						choice.message.content = guarded
+				// Reasoning can leak what the answer does not: judge it with the answer
+				var reasoningKeys = [ "reasoning", "reasoning_content", "thinking" ].filter( key => choice.message.keyExists( key ) && isSimpleValue( choice.message[ key ] ?: "" ) )
+				var judged        = reasoningKeys.reduce( ( all, key ) => listAppend( all, choice.message[ key ] ?: "", char( 10 ) ), text )
+				if( len( judged ) && guardText( judged ) != judged ){
+					choice.message.content = static.WITHHELD
+					for( var key in reasoningKeys ){
+						choice.message[ key ] = ""
 					}
 				}
 			}
@@ -286,11 +293,11 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		// Claude, Cohere and Bedrock shapes
 		var responseContext = { "result" : result }
 		var text            = PromptSecurity::getResponseText( responseContext )
-		if( len( text ) ){
-			var guarded = guardText( text )
-			if( guarded != text ){
-				PromptSecurity::setResponseText( responseContext, guarded )
-			}
+		var reasoning       = PromptSecurity::getResponseReasoningParts( responseContext )
+		var judged          = reasoning.reduce( ( all, part ) => listAppend( all, part, char( 10 ) ), text )
+		if( len( judged ) && guardText( judged ) != judged ){
+			PromptSecurity::setResponseText( responseContext, static.WITHHELD )
+			PromptSecurity::setResponseReasoningParts( responseContext, reasoning.map( part => "" ) )
 		}
 		return result
 	}
@@ -307,7 +314,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	private string function guardText( required string text ){
 		var verdict = assess( "output", variables.outputQuestion, arguments.text )
 		// There is no way to pause a finished answer, so both levels withhold it
-		return verdict.action == "allow" ? arguments.text : "[Response withheld by the decision guard]"
+		return verdict.action == "allow" ? arguments.text : static.WITHHELD
 	}
 
 	/**
