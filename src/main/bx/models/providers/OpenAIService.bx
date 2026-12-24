@@ -1793,6 +1793,12 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 	/**
 	 * Answer typed questions with the OpenAI Decisions API
 	 * https://developers.openai.com/api/docs/guides/decisions
+	 *
+	 * @param decisionRequest The request to send
+	 *
+	 * @return An AiDecisionResponse
+	 *
+	 * @throws UnsupportedCapability when called on a subclass that does not support decisions
 	 */
 	public any function decide( required AiDecisionRequest decisionRequest ){
 		// Subclasses inherit this method: without this their key would be sent to OpenAI

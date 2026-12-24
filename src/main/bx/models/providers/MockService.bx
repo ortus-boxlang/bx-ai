@@ -365,8 +365,12 @@ class extends="OpenAIService" implements="IAiDecisionService" {
 
 	/**
 	 * Scripted decisions, no HTTP. Pass the answers in the providerOptions.mockAnswers option:
-	 * { questionName : probability | choiceName | score | { refusal: true } | ( state ) => answer }. A question without a
-	 * scripted answer is answered "no", with the first choice, or with score 0.
+	 * { questionName : probability | choiceName | score | { refusal: true } | ( state ) => answer }. A question
+	 * without a scripted answer is answered "no", with the first choice, or with score 0.
+	 *
+	 * @param decisionRequest The request to send
+	 *
+	 * @return An AiDecisionResponse
 	 */
 	public any function decide( required AiDecisionRequest decisionRequest ){
 		var scripted  = arguments.decisionRequest.getProviderOptions().mockAnswers ?: {}

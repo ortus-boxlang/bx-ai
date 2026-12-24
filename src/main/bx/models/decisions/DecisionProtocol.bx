@@ -23,6 +23,13 @@ class {
 
 	// ==================== System One ====================
 
+	/**
+	 * Build a System One request body
+	 *
+	 * @param decisionRequest The provider neutral request
+	 *
+	 * @return { model, state, questions }, with boolean questions typed as noul
+	 */
 	static struct function toSystemOne( required any decisionRequest ){
 		var questions = {}
 		var neutral   = arguments.decisionRequest.getQuestions()
@@ -40,6 +47,13 @@ class {
 		}
 	}
 
+	/**
+	 * Read System One answers
+	 *
+	 * @param answers The answers of the provider, by question name
+	 *
+	 * @return Provider neutral answers
+	 */
 	static struct function fromSystemOne( required struct answers ){
 		var result = {}
 		for( var questionName in arguments.answers ){
@@ -75,6 +89,13 @@ class {
 
 	// ==================== OpenAI ====================
 
+	/**
+	 * Build an OpenAI Decisions request body
+	 *
+	 * @param decisionRequest The provider neutral request
+	 *
+	 * @return { model, input, questions }
+	 */
 	static struct function toOpenAI( required any decisionRequest ){
 		var questions = []
 		var neutral   = arguments.decisionRequest.getQuestions()
@@ -118,6 +139,14 @@ class {
 		}
 	}
 
+	/**
+	 * Read OpenAI Decisions answers
+	 *
+	 * @param answers   The answers of OpenAI
+	 * @param questions The questions asked, used to name an answer that has no name
+	 *
+	 * @return Provider neutral answers
+	 */
 	static struct function fromOpenAI( required array answers, required struct questions ){
 		var names  = structKeyArray( arguments.questions )
 		var result = {}
@@ -152,6 +181,14 @@ class {
 
 	// ==================== AutoTrust (Novita JEV-27B-VL) ====================
 
+	/**
+	 * Build an AutoTrust request body for one question
+	 *
+	 * @param decisionRequest The provider neutral request
+	 * @param question        The question to ask
+	 *
+	 * @return { model, kind, state, question, options }
+	 */
 	static struct function toAutoTrust( required any decisionRequest, required struct question ){
 		var instructions = arguments.question.instructions
 		var packet       = { "model" : arguments.decisionRequest.getModel() }
@@ -188,6 +225,14 @@ class {
 		return packet
 	}
 
+	/**
+	 * Read an AutoTrust answer
+	 *
+	 * @param answer   The answer of the provider
+	 * @param question The question it answers
+	 *
+	 * @return A provider neutral answer
+	 */
 	static struct function fromAutoTrust( required struct answer, required struct question ){
 		var options       = arguments.answer.options
 		var probabilities = arguments.answer.probabilities

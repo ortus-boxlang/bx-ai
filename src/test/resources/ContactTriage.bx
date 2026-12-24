@@ -3,6 +3,9 @@
  */
 class extends="bxModules.bxai.models.decisions.AiDecisionSet" {
 
+	/**
+	 * Declare the questions of this decision set
+	 */
 	function configure(){
 		yesNo( "isSpam", "Is this spam?" )
 		choice( "intent", "What do they want?", [ "sales", "support", "other" ] )

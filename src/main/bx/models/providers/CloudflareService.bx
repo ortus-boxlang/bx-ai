@@ -136,6 +136,10 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 	/**
 	 * Answer typed questions with Cloudflare Clef. The model is clef (default) or clef-flash.
 	 * https://developers.cloudflare.com/workers-ai/models/clef/
+	 *
+	 * @param decisionRequest The request to send
+	 *
+	 * @return An AiDecisionResponse
 	 */
 	public any function decide( required AiDecisionRequest decisionRequest ){
 		verifyAccountId()

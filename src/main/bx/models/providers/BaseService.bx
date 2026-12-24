@@ -963,6 +963,9 @@ abstract class implements="IAiService" {
 	/**
 	 * Apply the service key, headers and params to a decision request. The service wide params
 	 * are chat params, so only the provider's own settings params are applied.
+	 *
+	 * @param decisionRequest The request, changed in place
+	 * @param defaultModel    The model to use when the request names none
 	 */
 	private void function prepareDecision( required AiDecisionRequest decisionRequest, required string defaultModel ){
 		var requestedModel = arguments.decisionRequest.getParams().model ?: ""
@@ -973,6 +976,17 @@ abstract class implements="IAiService" {
 			.setModelIfEmpty( len( requestedModel ) ? requestedModel : arguments.defaultModel )
 	}
 
+	/**
+	 * Announce the token usage and build the response
+	 *
+	 * @param decisionRequest The request that was answered
+	 * @param answers         Provider neutral answers
+	 * @param model           The model that answered
+	 * @param usage           The token usage the provider reported
+	 * @param raw             The provider response
+	 *
+	 * @return An AiDecisionResponse
+	 */
 	private any function buildDecisionResponse(
 		required AiDecisionRequest decisionRequest,
 		required struct answers,
@@ -1009,6 +1023,14 @@ abstract class implements="IAiService" {
 
 	/**
 	 * The HTTP transport of decisions
+	 *
+	 * @param decisionRequest The request, for its key, headers, timeout and logging
+	 * @param dataPacket      The body to post
+	 * @param decisionUrl     The endpoint
+	 *
+	 * @return The decoded response body
+	 *
+	 * @throws AiDecisionError when the provider does not answer with a 2xx status
 	 */
 	private struct function sendDecisionRequest(
 		required AiDecisionRequest decisionRequest,

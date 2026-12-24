@@ -18,6 +18,12 @@
  */
 class {
 
+	/**
+	 * Create an evaluation run
+	 *
+	 * @param decision The decision to measure
+	 * @param samples  [ { input, expected : { questionName : value } } ]
+	 */
 	function init( required any decision, required array samples ){
 		variables.decision = arguments.decision
 		variables.samples  = arguments.samples
@@ -26,7 +32,11 @@ class {
 	}
 
 	/**
-	 * The probability from which a boolean counts as yes
+	 * Set the probability from which a boolean counts as yes
+	 *
+	 * @param value From 0 to 1
+	 *
+	 * @return This evaluation, for chaining
 	 */
 	function threshold( required numeric value ){
 		variables.cutoff = arguments.value
@@ -34,8 +44,9 @@ class {
 	}
 
 	/**
-	 * Run every sample and return
-	 * { total, correct, accuracy, questions: { name: { total, correct, accuracy, falsePositives, falseNegatives } }, failures: [] }
+	 * Run every sample and compare the answers with the expected ones
+	 *
+	 * @return { total, correct, accuracy, questions : { name : { total, correct, accuracy, falsePositives, falseNegatives } }, failures : [] }
 	 */
 	struct function report(){
 		var summary = { "total" : 0, "correct" : 0, "accuracy" : 0, "questions" : {}, "failures" : [] }

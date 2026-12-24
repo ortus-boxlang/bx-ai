@@ -25,10 +25,25 @@ import bxModules.bxai.models.util.ProfileResolver;
 
 class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
+	/**
+	 * The questions to answer: { name : { type, instructions, criteria } }
+	 */
 	property name="questions" type="struct";
+	/**
+	 * Providers to try, in order, when the first one fails
+	 */
 	property name="fallbackProviders" type="array";
+	/**
+	 * Providers to ask together. When set, fallbackProviders is not used.
+	 */
 	property name="consensusProviders" type="array";
+	/**
+	 * Images judged with the input: URLs or data URIs
+	 */
 	property name="images" type="array";
+	/**
+	 * Minutes to cache identical decisions. 0 disables the cache.
+	 */
 	property name="cacheMinutes" type="numeric" default=0;
 
 	static {
@@ -37,6 +52,9 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		MAX_CHOICES     = 255
 	}
 
+	/**
+	 * Create an empty decision and let configure() declare its questions
+	 */
 	function init(){
 		variables.name               = ""
 		variables.defaultParams      = {}
@@ -58,12 +76,27 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
 	// ==================== Fluent configuration ====================
 
+	/**
+	 * Choose the provider that answers
+	 *
+	 * @param name    The provider name, for example "novita"
+	 * @param options Request options for this provider, merged over the current ones
+	 *
+	 * @return This decision, for chaining
+	 */
 	function provider( required string name, struct options = {} ){
 		variables.defaultOptions.append( arguments.options, true )
 		variables.defaultOptions.provider = arguments.name
 		return this
 	}
 
+	/**
+	 * Choose the model
+	 *
+	 * @param name The model id of the provider
+	 *
+	 * @return This decision, for chaining
+	 */
 	function model( required string name ){
 		variables.defaultParams.model = arguments.name
 		return this
@@ -71,6 +104,10 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
 	/**
 	 * Providers to try, in order, when the first one fails
+	 *
+	 * @param providers An array of provider names, or a comma separated list
+	 *
+	 * @return This decision, for chaining
 	 */
 	function fallback( required any providers ){
 		variables.fallbackProviders = isArray( arguments.providers ) ? arguments.providers : listToArray( arguments.providers )
@@ -79,19 +116,34 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
 	/**
 	 * Ask several providers and combine their probabilities
+	 *
+	 * @param providers The provider names
+	 *
+	 * @return This decision, for chaining
 	 */
 	function consensus( required array providers ){
 		variables.consensusProviders = arguments.providers
 		return this
 	}
 
+	/**
+	 * Set the HTTP timeout
+	 *
+	 * @param seconds The timeout in seconds
+	 *
+	 * @return This decision, for chaining
+	 */
 	function timeout( required numeric seconds ){
 		variables.defaultOptions.timeout = arguments.seconds
 		return this
 	}
 
 	/**
-	 * Cache identical decisions for this many minutes
+	 * Cache identical decisions
+	 *
+	 * @param minutes How long to keep an answer. 0 disables the cache.
+	 *
+	 * @return This decision, for chaining
 	 */
 	function cacheFor( required numeric minutes ){
 		variables.cacheMinutes = arguments.minutes
@@ -99,7 +151,11 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	}
 
 	/**
-	 * Judge an image too: a URL or a data URI. Only some providers support images.
+	 * Judge an image too. Only some providers support images.
+	 *
+	 * @param source A URL or a data URI
+	 *
+	 * @return This decision, for chaining
 	 */
 	function image( required string source ){
 		variables.images.append( arguments.source )
@@ -108,11 +164,28 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
 	// ==================== Questions ====================
 
+	/**
+	 * Add a question of any type
+	 *
+	 * @param name     The name the answer is read by
+	 * @param question The question: { type, instructions, criteria }
+	 *
+	 * @return This decision, for chaining
+	 */
 	function ask( required string name, required struct question ){
 		variables.questions[ arguments.name ] = arguments.question
 		return this
 	}
 
+	/**
+	 * Add a boolean question
+	 *
+	 * @param name         The name the answer is read by
+	 * @param instructions The question to answer
+	 * @param criteria     Optional meaning of each side: { "true" : "...", "false" : "..." }
+	 *
+	 * @return This decision, for chaining
+	 */
 	function yesNo( required string name, required string instructions, struct criteria ){
 		var question = { "type" : "boolean", "instructions" : arguments.instructions }
 		if( !isNull( arguments.criteria ) ){
@@ -121,10 +194,28 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		return ask( arguments.name, question )
 	}
 
+	/**
+	 * Add a question that picks one option
+	 *
+	 * @param name         The name the answer is read by
+	 * @param instructions The question to answer
+	 * @param options      A struct of { option : description } or an array of options
+	 *
+	 * @return This decision, for chaining
+	 */
 	function choice( required string name, required string instructions, required any options ){
 		return ask( arguments.name, { "type" : "choice", "instructions" : arguments.instructions, "criteria" : arguments.options } )
 	}
 
+	/**
+	 * Add a question that grades the input
+	 *
+	 * @param name         The name the answer is read by
+	 * @param instructions The question to answer
+	 * @param levels       The levels, lowest first. Defaults to five levels from "not at all" to "extremely".
+	 *
+	 * @return This decision, for chaining
+	 */
 	function score( required string name, required string instructions, array levels ){
 		return ask( arguments.name, {
 			"type"         : "score",
@@ -137,11 +228,25 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
 	/**
 	 * Answer the questions about the input
+	 *
+	 * @param input   The content to judge: text, data or a document
+	 * @param params  Model params for this run
+	 * @param options Request options for this run
+	 *
+	 * @return An AiDecisionResponse
 	 */
 	public any function run( any input = "", struct params = {}, struct options = {} ){
 		return decideWith( variables.questions, arguments.input, getMergedParams( arguments.params ), getMergedOptions( arguments.options ) )
 	}
 
+	/**
+	 * Runnable contract: decisions do not stream, so the whole response is sent as one chunk
+	 *
+	 * @param onChunk Called once with the response and { step : "decision" }
+	 * @param input   The content to judge
+	 * @param params  Model params for this run
+	 * @param options Request options for this run
+	 */
 	public void function stream(
 		required function onChunk,
 		any input = "",
@@ -155,6 +260,12 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
 	/**
 	 * Keep the items for which the answer to the question is yes
+	 *
+	 * @param items     The items to judge
+	 * @param question  A yes/no question about one item
+	 * @param threshold The probability from which an answer counts as yes
+	 *
+	 * @return The kept items, in their original order
 	 */
 	array function filter( required array items, required string question, numeric threshold = 0.5 ){
 		var threshold_ = arguments.threshold
@@ -164,6 +275,12 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
 	/**
 	 * Sort the items from the highest score to the lowest
+	 *
+	 * @param items    The items to judge
+	 * @param question The question to score each item by
+	 * @param levels   The levels, lowest first. Defaults to five levels from "not at all" to "extremely".
+	 *
+	 * @return The items, best first
 	 */
 	array function rank( required array items, required string question, array levels ){
 		var answers = decideEach( arguments.items, { "rank" : {
@@ -181,7 +298,15 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	}
 
 	/**
-	 * Pick the best candidate for the input. Candidates are strings, agents, tools or structs with a name.
+	 * Pick the best candidate for the input
+	 *
+	 * @param candidates Strings, agents, tools or structs with a name and an optional description
+	 * @param question   How to choose
+	 * @param input      The content to choose for. The question is judged alone when empty.
+	 *
+	 * @return The chosen candidate, as it was passed in
+	 *
+	 * @throws InvalidArgument when there are more than 255 candidates
 	 */
 	any function pick( required array candidates, required string question, any input = "" ){
 		if( arguments.candidates.len() < 2 ){
@@ -208,6 +333,12 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
 	/**
 	 * Keep only the tools that are relevant to the request
+	 *
+	 * @param input     The request
+	 * @param tools     The tools to choose from
+	 * @param threshold The probability from which a tool counts as relevant
+	 *
+	 * @return The relevant tools
 	 */
 	array function selectTools( required any input, required array tools, numeric threshold = 0.5 ){
 		var request_   = toStateValue( arguments.input )
@@ -222,13 +353,22 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
 	/**
 	 * Route the input to one of several runnables or closures
+	 *
+	 * @param question How to choose the branch
+	 * @param branches { name : runnable | closure | { description, run } }
+	 *
+	 * @return An AiDecisionBranch
 	 */
 	function branch( required string question, required struct branches ){
 		return new bxModules.bxai.models.decisions.AiDecisionBranch( this, arguments.question, arguments.branches )
 	}
 
 	/**
-	 * Measure the answers against labelled samples: [ { input, expected : { questionName : value } } ]
+	 * Measure the answers against labelled samples
+	 *
+	 * @param samples [ { input, expected : { questionName : value } } ]
+	 *
+	 * @return An AiDecisionEvals
 	 */
 	function evals( required array samples ){
 		return new bxModules.bxai.models.decisions.AiDecisionEvals( this, arguments.samples )
@@ -238,6 +378,15 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
 	/**
 	 * Answer a set of questions with this decision's providers and settings
+	 *
+	 * @param questions The questions to answer
+	 * @param input     The content to judge
+	 * @param params    Model params
+	 * @param options   Request options
+	 *
+	 * @return An AiDecisionResponse
+	 *
+	 * @throws InvalidArgument when a question is not valid. Otherwise the error of the last provider tried.
 	 */
 	any function decideWith( required struct questions, required any input, required struct params, required struct options ){
 		if( variables.consensusProviders.len() ){
@@ -271,8 +420,13 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	}
 
 	/**
-	 * The options of a fallback or consensus provider. The key, endpoint and headers of the first
+	 * Build the options of a fallback or consensus provider. The key, endpoint and headers of the first
 	 * provider must never travel to another one, and neither must the global key.
+	 *
+	 * @param options      The options of the first provider
+	 * @param providerName The other provider
+	 *
+	 * @return A scrubbed copy of the options
 	 */
 	private struct function optionsForOtherProvider( required struct options, required string providerName ){
 		var result = duplicate( arguments.options )
@@ -287,6 +441,16 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		return result
 	}
 
+	/**
+	 * Ask one provider, through the cache when caching is on
+	 *
+	 * @param decisionRequest The request to send
+	 * @param options         Request options, with the provider
+	 *
+	 * @return An AiDecisionResponse
+	 *
+	 * @throws UnsupportedCapability when the provider does not support decisions
+	 */
 	private any function decideOnce( required any decisionRequest, required struct options ){
 		var service = aiService( arguments.options.provider, arguments.options )
 		// Not isInstanceOf(): subclasses of OpenAIService inherit its interfaces but not the endpoint
@@ -332,7 +496,13 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	}
 
 	/**
-	 * The call wins, then options.profile, then the decisions settings, then the default provider
+	 * Fill in what the caller did not say. The call wins, then options.profile, then the decisions
+	 * settings, then the default provider.
+	 *
+	 * @param params  Model params of the call
+	 * @param options Request options of the call
+	 *
+	 * @return { params, options } with the provider set
 	 */
 	private struct function resolveDefaults( required struct params, required struct options ){
 		var callParams  = duplicate( arguments.params )
@@ -376,6 +546,18 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		return { "params" : callParams, "options" : callOptions }
 	}
 
+	/**
+	 * Ask every consensus provider and combine the ones that answer
+	 *
+	 * @param questions The questions to answer
+	 * @param input     The content to judge
+	 * @param params    Model params
+	 * @param options   Request options
+	 *
+	 * @return The combined AiDecisionResponse
+	 *
+	 * @throws The last provider error when none answers
+	 */
 	private any function decideByConsensus( required struct questions, required any input, required struct params, required struct options ){
 		var responses = []
 		var failure   = ""
@@ -397,6 +579,14 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		return combine( arguments.questions, responses )
 	}
 
+	/**
+	 * Average the answers of several responses, question by question
+	 *
+	 * @param questions The questions asked
+	 * @param responses The responses of the providers
+	 *
+	 * @return An AiDecisionResponse whose model and provider are "consensus"
+	 */
 	private any function combine( required struct questions, required array responses ){
 		var answers = {}
 		for( var questionName in arguments.questions ){
@@ -440,12 +630,24 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		return new AiDecisionResponse( answers = answers, model = "consensus", provider = "consensus" )
 	}
 
+	/**
+	 * The mean of a list of numbers
+	 *
+	 * @param values The numbers, at least one
+	 *
+	 * @return The mean
+	 */
 	private numeric function average( required array values ){
 		return arguments.values.reduce( ( total, value ) => total + value, 0 ) / arguments.values.len()
 	}
 
 	/**
-	 * One decision per item, in parallel, answered in the order of the items
+	 * One decision per item, in parallel
+	 *
+	 * @param items     The content to judge, one decision each
+	 * @param questions The questions asked about every item
+	 *
+	 * @return The responses, in the order of the items
 	 */
 	private array function decideEach( required array items, required struct questions ){
 		if( arguments.items.isEmpty() ){
@@ -470,7 +672,14 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	}
 
 	/**
-	 * A function of its own, so each closure holds its own item
+	 * Run one decision on the io-tasks executor. It is a function of its own so each closure holds its own item.
+	 *
+	 * @param questions The questions to answer
+	 * @param input     The content to judge
+	 * @param params    Model params
+	 * @param options   Request options
+	 *
+	 * @return A future of the AiDecisionResponse
 	 */
 	private any function decideLater( required struct questions, required any input, required struct params, required struct options ){
 		var questions_ = arguments.questions
@@ -482,6 +691,10 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 
 	/**
 	 * Text and data are judged as they are, documents by their content
+	 *
+	 * @param input The input of a run
+	 *
+	 * @return The value to send as the state
 	 */
 	private any function toStateValue( required any input ){
 		if( isObject( arguments.input ) && structKeyExists( arguments.input, "getContent" ) ){
@@ -490,6 +703,13 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		return arguments.input
 	}
 
+	/**
+	 * Name and describe a candidate of pick() or selectTools()
+	 *
+	 * @param candidate A string, agent, tool or struct
+	 *
+	 * @return { name, description }, the description defaulting to the name
+	 */
 	private struct function describeCandidate( required any candidate ){
 		if( isSimpleValue( arguments.candidate ) ){
 			return { "name" : toString( arguments.candidate ), "description" : toString( arguments.candidate ) }

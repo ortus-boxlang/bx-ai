@@ -26,10 +26,28 @@ import bxModules.bxai.models.decisions.DecisionMatch;
 
 class extends="AiBaseResponse" {
 
+	/**
+	 * The provider neutral answers, by question name
+	 */
 	property name="answers" type="struct";
+	/**
+	 * The token usage the provider reported
+	 */
 	property name="usage" type="struct";
+	/**
+	 * The unmodified provider response
+	 */
 	property name="raw";
 
+	/**
+	 * Create a decision response
+	 *
+	 * @param answers  The provider neutral answers
+	 * @param model    The model that answered
+	 * @param provider The provider that answered
+	 * @param usage    Token usage
+	 * @param raw      The provider response
+	 */
 	function init(
 		struct answers = {},
 		string model = "",
@@ -46,6 +64,10 @@ class extends="AiBaseResponse" {
 
 	/**
 	 * Was the question answered (present and not refused)
+	 *
+	 * @param name The question
+	 *
+	 * @return True when there is an answer
 	 */
 	boolean function isAnswered( required string name ){
 		return variables.answers.keyExists( arguments.name ) && variables.answers[ arguments.name ].type != "refusal"
@@ -53,6 +75,10 @@ class extends="AiBaseResponse" {
 
 	/**
 	 * The answer of a question
+	 *
+	 * @param name The question
+	 *
+	 * @return The answer
 	 *
 	 * @throws DecisionUnanswered when the provider did not answer it
 	 */
@@ -64,7 +90,14 @@ class extends="AiBaseResponse" {
 	}
 
 	/**
-	 * For a boolean: the probability of yes. With an option: the probability of that choice.
+	 * For a boolean: the probability of yes. For a choice: of the chosen option. With an option: of that option.
+	 *
+	 * @param name   The question
+	 * @param option An option or score level
+	 *
+	 * @return From 0 to 1
+	 *
+	 * @throws InvalidArgument for a score question without an option
 	 */
 	numeric function getProbability( required string name, string option ){
 		var answer = getAnswer( arguments.name )
@@ -80,20 +113,46 @@ class extends="AiBaseResponse" {
 		throw( type: "InvalidArgument", message: "Pass an option to get a probability from the score question [#arguments.name#]." )
 	}
 
+	/**
+	 * Is the probability of yes at least the threshold
+	 *
+	 * @param name      A boolean question
+	 * @param threshold From 0 to 1
+	 *
+	 * @return True when it is
+	 */
 	boolean function isYes( required string name, numeric threshold = 0.5 ){
 		return getProbability( arguments.name ) >= arguments.threshold
 	}
 
+	/**
+	 * The chosen option
+	 *
+	 * @param name A choice question
+	 *
+	 * @return The option
+	 */
 	string function getChoice( required string name ){
 		return getAnswer( arguments.name ).choice
 	}
 
+	/**
+	 * The score
+	 *
+	 * @param name A score question
+	 *
+	 * @return The score, where 0 is the lowest level
+	 */
 	numeric function getScore( required string name ){
 		return getAnswer( arguments.name ).score
 	}
 
 	/**
 	 * How sure the model is. For booleans it is the probability of the more likely side.
+	 *
+	 * @param name The question
+	 *
+	 * @return From 0 to 1
 	 */
 	numeric function getConfidence( required string name ){
 		var answer = getAnswer( arguments.name )
@@ -105,11 +164,20 @@ class extends="AiBaseResponse" {
 
 	/**
 	 * Act on an answer: result.match( "isSpam" ).above( 0.9, drop ).above( 0.5, tag ).otherwise( send )
+	 *
+	 * @param name The question
+	 *
+	 * @return A DecisionMatch
 	 */
 	DecisionMatch function match( required string name ){
 		return new DecisionMatch( this, arguments.name )
 	}
 
+	/**
+	 * The response as plain data
+	 *
+	 * @return The base response fields plus answers and usage
+	 */
 	struct function toStruct(){
 		return getBaseStruct().append( { "answers" : variables.answers, "usage" : variables.usage } )
 	}

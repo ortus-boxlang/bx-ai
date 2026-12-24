@@ -31,8 +31,14 @@ import bxModules.bxai.models.security.PromptSecurity;
 
 class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 
+	/**
+	 * Every check made: { stage, toolName, question, probability, action, reason, shadow, timestamp }
+	 */
 	property name="auditTrail" type="array";
 
+	/**
+	 * Create a guard with no checks, reviewing from 0.5 and rejecting from 0.9
+	 */
 	function init(){
 		variables.name            = "DecisionGuardMiddleware"
 		variables.description     = "Checks agent input, tool calls and output with a decision model"
@@ -47,6 +53,14 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		return this
 	}
 
+	/**
+	 * Choose the provider of the checks
+	 *
+	 * @param provider The provider name
+	 * @param options  Request options for the provider
+	 *
+	 * @return This middleware, for chaining
+	 */
 	function using( required string provider, struct options = {} ){
 		variables.decision.provider( arguments.provider, arguments.options )
 		return this
@@ -54,6 +68,10 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 
 	/**
 	 * Use a preconfigured decision (model, fallback, timeout, cache...)
+	 *
+	 * @param decision An AiDecision
+	 *
+	 * @return This middleware, for chaining
 	 */
 	function withDecision( required any decision ){
 		variables.decision = arguments.decision
@@ -61,33 +79,72 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	}
 
 	/**
-	 * Each question is a yes/no question where yes means risky
+	 * Check the input of an agent run
+	 *
+	 * @param question A yes/no question where yes means risky
+	 *
+	 * @return This middleware, for chaining
 	 */
 	function checkInput( required string question ){
 		variables.inputQuestion = arguments.question
 		return this
 	}
 
+	/**
+	 * Check every tool call
+	 *
+	 * @param question A yes/no question where yes means risky
+	 *
+	 * @return This middleware, for chaining
+	 */
 	function checkTools( required string question ){
 		variables.toolQuestion = arguments.question
 		return this
 	}
 
+	/**
+	 * Check the model output of non streaming calls
+	 *
+	 * @param question A yes/no question where yes means risky
+	 *
+	 * @return This middleware, for chaining
+	 */
 	function checkOutput( required string question ){
 		variables.outputQuestion = arguments.question
 		return this
 	}
 
+	/**
+	 * Set the risk from which a human is asked
+	 *
+	 * @param threshold From 0 to 1
+	 *
+	 * @return This middleware, for chaining
+	 */
 	function reviewAbove( required numeric threshold ){
 		variables.reviewThreshold = arguments.threshold
 		return this
 	}
 
+	/**
+	 * Set the risk from which the action is rejected
+	 *
+	 * @param threshold From 0 to 1
+	 *
+	 * @return This middleware, for chaining
+	 */
 	function rejectAbove( required numeric threshold ){
 		variables.rejectThreshold = arguments.threshold
 		return this
 	}
 
+	/**
+	 * Record what would happen without blocking anything
+	 *
+	 * @param enabled Turns shadow mode on or off
+	 *
+	 * @return This middleware, for chaining
+	 */
 	function shadow( boolean enabled = true ){
 		variables.isShadow = arguments.enabled
 		return this
@@ -95,6 +152,13 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 
 	// ==================== Hooks ====================
 
+	/**
+	 * Check the input before the agent starts
+	 *
+	 * @param context The hook context, with the input
+	 *
+	 * @return Continue, cancel or suspend
+	 */
 	AiMiddlewareResult function beforeAgentRun( required struct context ){
 		if( !len( variables.inputQuestion ) ){
 			return AiMiddlewareResult.continue()
@@ -109,6 +173,13 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		return AiMiddlewareResult.continue()
 	}
 
+	/**
+	 * Check a tool call before it runs
+	 *
+	 * @param context The hook context, with the tool and its arguments
+	 *
+	 * @return Continue, reject or suspend
+	 */
 	AiMiddlewareResult function beforeToolCall( required struct context ){
 		if( !len( variables.toolQuestion ) ){
 			return AiMiddlewareResult.continue()
@@ -129,6 +200,14 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		return AiMiddlewareResult.continue()
 	}
 
+	/**
+	 * Check the model output and replace risky text
+	 *
+	 * @param context The hook context
+	 * @param handler Calls the model
+	 *
+	 * @return The model response, with any withheld text replaced
+	 */
 	any function wrapLLMCall( required struct context, required function handler ){
 		var result = arguments.handler()
 		if( !len( variables.outputQuestion ) || !isStruct( result ) ){
@@ -175,12 +254,29 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 
 	// ==================== Internals ====================
 
+	/**
+	 * Check one piece of output. A finished answer cannot be paused, so review and reject both withhold it.
+	 *
+	 * @param text The model output
+	 *
+	 * @return The text, or a "Response withheld" notice
+	 */
 	private string function guardText( required string text ){
 		var verdict = assess( "output", variables.outputQuestion, arguments.text )
 		// There is no way to pause a finished answer, so both levels withhold it
 		return verdict.action == "allow" ? arguments.text : "[Response withheld: #verdict.reason#]"
 	}
 
+	/**
+	 * Score the risk, record it in the audit trail and announce it. A failed check asks for review.
+	 *
+	 * @param stage    "input", "tool" or "output"
+	 * @param question The yes/no risk question
+	 * @param state    The content to judge
+	 * @param toolName The tool, when the stage is "tool"
+	 *
+	 * @return The verdict, with action and reason. In shadow mode the action is always "allow".
+	 */
 	private struct function assess( required string stage, required string question, required any state, string toolName = "" ){
 		var entry = {
 			"stage"       : arguments.stage,

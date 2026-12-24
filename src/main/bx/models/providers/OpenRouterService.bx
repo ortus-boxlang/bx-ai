@@ -84,6 +84,10 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 
 	/**
 	 * Answer typed questions with a decision model
+	 *
+	 * @param decisionRequest The request to send
+	 *
+	 * @return An AiDecisionResponse
 	 */
 	public any function decide( required AiDecisionRequest decisionRequest ){
 		return decideSystemOne(

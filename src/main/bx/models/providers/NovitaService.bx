@@ -29,17 +29,30 @@ class extends="BaseService" implements="IAiDecisionService" {
 		DEFAULT_MODEL = "jev-1.14"
 	}
 
+	/**
+	 * Create the Novita provider
+	 */
 	function init(){
 		variables.name = "Novita"
 	}
 
+	/**
+	 * The capabilities of this provider
+	 *
+	 * @return An array of capability names
+	 */
 	@override
 	public array function getDeclaredCapabilities() {
 		return static.CAPABILITIES
 	}
 
 	/**
-	 * Answer typed questions with a decision model
+	 * Answer typed questions with a Novita decision model. autotrust/ models and requests with images
+	 * and no model use AutoTrust.
+	 *
+	 * @param decisionRequest The request to send
+	 *
+	 * @return An AiDecisionResponse
 	 */
 	public any function decide( required AiDecisionRequest decisionRequest ){
 		var model = arguments.decisionRequest.getModel()
@@ -59,6 +72,13 @@ class extends="BaseService" implements="IAiDecisionService" {
 		)
 	}
 
+	/**
+	 * Ask AutoTrust, one question per call, and merge the answers
+	 *
+	 * @param decisionRequest The request
+	 *
+	 * @return An AiDecisionResponse with the summed token usage
+	 */
 	private any function decideAutoTrust( required AiDecisionRequest decisionRequest ){
 		prepareDecision( arguments.decisionRequest, "autotrust/jev-27b-vl" )
 

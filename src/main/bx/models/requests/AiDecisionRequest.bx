@@ -23,10 +23,30 @@
  */
 class extends="AiBaseRequest" {
 
+	/**
+	 * The content to judge
+	 */
 	property name="state" default="";
+	/**
+	 * The normalized questions: { name : { type, instructions, criteria } }
+	 */
 	property name="questions" type="struct";
+	/**
+	 * Images judged with the state: URLs or data URIs
+	 */
 	property name="images" type="array";
 
+	/**
+	 * Create a decision request
+	 *
+	 * @param state     The content to judge
+	 * @param questions The typed questions
+	 * @param params    Model params
+	 * @param options   Request options
+	 * @param images    URLs or data URIs
+	 *
+	 * @throws InvalidArgument when a question is not valid
+	 */
 	function init(
 		any state = "",
 		struct questions = {},
@@ -58,6 +78,12 @@ class extends="AiBaseRequest" {
 
 	/**
 	 * Validate the questions and put them in one canonical shape
+	 *
+	 * @param questions The questions as the caller wrote them
+	 *
+	 * @return The normalized questions
+	 *
+	 * @throws InvalidArgument when there are none or one is not valid
 	 */
 	private struct function normalizeQuestions( required struct questions ){
 		if( structIsEmpty( arguments.questions ) ){

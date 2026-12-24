@@ -19,6 +19,12 @@
  */
 class {
 
+	/**
+	 * Create a matcher over one answer
+	 *
+	 * @param response The AiDecisionResponse
+	 * @param name     The question to match on
+	 */
 	function init( required any response, required string name ){
 		variables.response = arguments.response
 		variables.name     = arguments.name
@@ -29,6 +35,11 @@ class {
 
 	/**
 	 * Run the action when the probability of a boolean (or of the chosen option) is at least the threshold
+	 *
+	 * @param threshold From 0 to 1
+	 * @param action    Receives the response
+	 *
+	 * @return This matcher, for chaining
 	 */
 	function above( required numeric threshold, required function action ){
 		if( !variables.matched && variables.response.getProbability( variables.name ) >= arguments.threshold ){
@@ -39,6 +50,11 @@ class {
 
 	/**
 	 * Run the action when the chosen option is the given one
+	 *
+	 * @param choice The option to match
+	 * @param action Receives the response
+	 *
+	 * @return This matcher, for chaining
 	 */
 	function whenIs( required string choice, required function action ){
 		if( !variables.matched && variables.response.getChoice( variables.name ) == arguments.choice ){
@@ -48,7 +64,11 @@ class {
 	}
 
 	/**
-	 * Run the action if nothing matched and return the value of whichever action ran
+	 * Run the action if nothing matched, and end the match
+	 *
+	 * @param action Receives the response
+	 *
+	 * @return The value of whichever action ran
 	 */
 	any function otherwise( required function action ){
 		if( !variables.matched ){
@@ -57,10 +77,20 @@ class {
 		return variables.value
 	}
 
+	/**
+	 * The value returned by the action that ran
+	 *
+	 * @return The value, or an empty string when none ran or it returned nothing
+	 */
 	any function getValue(){
 		return variables.value
 	}
 
+	/**
+	 * Run a matching action and keep what it returns
+	 *
+	 * @param action Receives the response
+	 */
 	private void function run( required function action ){
 		variables.matched = true
 		var outcome       = arguments.action( variables.response )

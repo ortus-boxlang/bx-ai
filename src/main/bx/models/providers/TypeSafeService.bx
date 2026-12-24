@@ -25,17 +25,29 @@ class extends="BaseService" implements="IAiDecisionService" {
 		CAPABILITIES = [ "decision" ]
 	}
 
+	/**
+	 * Create the TypeSafe provider
+	 */
 	function init(){
 		variables.name = "TypeSafe"
 	}
 
+	/**
+	 * The capabilities of this provider
+	 *
+	 * @return An array of capability names
+	 */
 	@override
 	public array function getDeclaredCapabilities() {
 		return static.CAPABILITIES
 	}
 
 	/**
-	 * Answer typed questions with a decision model
+	 * Answer typed questions with a TypeSafe decision model
+	 *
+	 * @param decisionRequest The request to send
+	 *
+	 * @return An AiDecisionResponse
 	 */
 	public any function decide( required AiDecisionRequest decisionRequest ){
 		return decideSystemOne(
