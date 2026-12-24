@@ -1,3 +1,5 @@
+import bxModules.bxai.models.util.HttpRetry;
+
 /**
  * [BoxLang]
  *
@@ -453,6 +455,11 @@ class extends="BaseMCPClient" {
 			timeout = timeoutSeconds
 			redirect = variables.followRedirects
 			httpVersion = variables.httpVersion
+			retry         = HttpRetry::retries()
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
 			bx:httpParam type="header" name="accept" value="application/json, text/event-stream";

@@ -14,6 +14,7 @@
  * ----------------------------------------------------------------------------------
  *
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.providers.capabilities.IAiEmbeddingsService;
 import bxModules.bxai.models.providers.capabilities.IAiImageService;
@@ -448,7 +449,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 		var attempt     = 0;
 		do {
 			attempt++;
-			bx:http url=ttsURL method="post" result="ttsResult" timeout=arguments.speechRequest.getTimeout(){
+			bx:http url=ttsURL method="post" result="ttsResult" timeout=arguments.speechRequest.getTimeout() retry=retriesFor( arguments.speechRequest ) retryDelay=1 retryBackoff="exponential" retryMaxDelay=HttpRetry::MAX_DELAY retryOn=HttpRetry::statusesFor( "POST" ) {
 				bx:httpParam type="header" name="content-type" value="application/json";
 				bx:httpParam type="header" name=static.API_KEY_HEADER value=arguments.speechRequest.getApiKey();
 				bx:httpParam type="body" value=jsonSerialize( dataPacket );
@@ -625,7 +626,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 			} ]
 		};
 
-		bx:http url=sttURL method="post" result="sttResult" timeout=arguments.transcriptionRequest.getTimeout(){
+		bx:http url=sttURL method="post" result="sttResult" timeout=arguments.transcriptionRequest.getTimeout() retry=retriesFor( arguments.transcriptionRequest ) retryDelay=1 retryBackoff="exponential" retryMaxDelay=HttpRetry::MAX_DELAY retryOn=HttpRetry::statusesFor( "POST" ) {
 			bx:httpParam type="header" name="content-type" value="application/json";
 			bx:httpParam type="header" name=static.API_KEY_HEADER value=arguments.transcriptionRequest.getApiKey();
 			bx:httpParam type="body" value=jsonSerialize( dataPacket );
@@ -721,6 +722,11 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 			result  = "imageResult"
 			charset = "utf-8"
 			timeout = arguments.imageRequest.getTimeout()
+			retry         = retriesFor( arguments.imageRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
 			bx:httpParam type="header" name=static.API_KEY_HEADER value=arguments.imageRequest.getApiKey();

@@ -18,6 +18,7 @@
  * Providers that follow the OpenAI API standard (Groq, DeepSeek, Mistral, etc.)
  * should extend this class instead of BaseService.
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.decisions.DecisionProtocol;
 import bxModules.bxai.models.providers.capabilities.IAiDecisionService;
 import bxModules.bxai.models.util.SchemaBuilder;
@@ -1295,6 +1296,11 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 			result  = "speechResult"
 			charset = "utf-8"
 			timeout = arguments.speechRequest.getTimeout()
+			retry         = retriesFor( arguments.speechRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
 
@@ -1472,6 +1478,11 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 			result  = "transcribeResult"
 			charset = "utf-8"
 			timeout = arguments.transcriptionRequest.getTimeout()
+			retry         = retriesFor( arguments.transcriptionRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 
 			// Auth Header ONLY if the provider requires it
@@ -1694,6 +1705,11 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 			result  = "imageResult"
 			charset = "utf-8"
 			timeout = arguments.imageRequest.getTimeout()
+			retry         = retriesFor( arguments.imageRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
 

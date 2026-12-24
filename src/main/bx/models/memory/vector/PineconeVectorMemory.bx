@@ -1,3 +1,5 @@
+import bxModules.bxai.models.util.HttpRetry;
+
 /**
  * [BoxLang]
  *
@@ -80,7 +82,7 @@ class extends="BaseVectorMemory" {
 			if ( variables.host.findNoCase( "localhost" ) || variables.host.findNoCase( "127.0.0.1" ) ) {
 				// This is Pinecone Local - get the index host
 				try {
-					var describeResponse = http( "#variables.host#/indexes/#variables.indexName#" )
+					var describeResponse = HttpRetry::apply( http( "#variables.host#/indexes/#variables.indexName#" ), "GET" )
 						.get()
 						.header( "Api-Key", variables.apiKey )
 						.timeout( variables.timeout )
@@ -170,7 +172,7 @@ class extends="BaseVectorMemory" {
 		}
 
 		// Make upsert request
-		var response = http( "#variables.baseUrl#/vectors/upsert" )
+		var response = HttpRetry::apply( http( "#variables.baseUrl#/vectors/upsert" ), "POST" )
 			.post()
 			.header( "Api-Key", variables.apiKey )
 			.header( "Content-Type", "application/json" )
@@ -221,7 +223,7 @@ class extends="BaseVectorMemory" {
 		}
 
 		// Make query request
-		var response = http( "#variables.baseUrl#/query" )
+		var response = HttpRetry::apply( http( "#variables.baseUrl#/query" ), "POST" )
 			.post()
 			.header( "Api-Key", variables.apiKey )
 			.header( "Content-Type", "application/json" )
@@ -280,7 +282,7 @@ class extends="BaseVectorMemory" {
 		}
 
 		// Make fetch request (GET with query parameters)
-		var response = http( "#variables.baseUrl#/vectors/fetch?#queryParams#" )
+		var response = HttpRetry::apply( http( "#variables.baseUrl#/vectors/fetch?#queryParams#" ), "GET" )
 			.get()
 			.header( "Api-Key", variables.apiKey )
 			.timeout( variables.timeout )
@@ -329,7 +331,7 @@ class extends="BaseVectorMemory" {
 		}
 
 		// Make delete request
-		var response = http( "#variables.baseUrl#/vectors/delete" )
+		var response = HttpRetry::apply( http( "#variables.baseUrl#/vectors/delete" ), "POST" )
 			.post()
 			.header( "Api-Key", variables.apiKey )
 			.header( "Content-Type", "application/json" )
@@ -361,7 +363,7 @@ class extends="BaseVectorMemory" {
 		}
 
 		// Make delete request
-		var response = http( "#variables.baseUrl#/vectors/delete" )
+		var response = HttpRetry::apply( http( "#variables.baseUrl#/vectors/delete" ), "POST" )
 			.post()
 			.header( "Api-Key", variables.apiKey )
 			.header( "Content-Type", "application/json" )
@@ -390,7 +392,7 @@ class extends="BaseVectorMemory" {
 		}
 
 		// Make delete request
-		var response = http( "#variables.baseUrl#/vectors/delete" )
+		var response = HttpRetry::apply( http( "#variables.baseUrl#/vectors/delete" ), "POST" )
 			.post()
 			.header( "Api-Key", variables.apiKey )
 			.header( "Content-Type", "application/json" )
@@ -423,7 +425,7 @@ class extends="BaseVectorMemory" {
 	 * @return Struct with index stats
 	 */
 	function getStats() {
-		var response = http( "#variables.baseUrl#/describe_index_stats" )
+		var response = HttpRetry::apply( http( "#variables.baseUrl#/describe_index_stats" ), "POST" )
 			.post()
 			.header( "Api-Key", variables.apiKey )
 			.header( "Content-Type", "application/json" )

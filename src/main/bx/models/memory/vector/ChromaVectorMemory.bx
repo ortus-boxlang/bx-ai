@@ -1,3 +1,5 @@
+import bxModules.bxai.models.util.HttpRetry;
+
 /**
  * [BoxLang]
  *
@@ -113,7 +115,7 @@ class extends="BaseVectorMemory" {
 			metadatas: [ arguments.metadata ]
 		};
 
-		var response = http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/upsert" )
+		var response = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/upsert" ), "POST" )
 			.post()
 			.params( [
 				{ type : "header", name: "Content-Type", value: "application/json" },
@@ -172,7 +174,7 @@ class extends="BaseVectorMemory" {
 			}
 		}
 
-		var response = http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/query" )
+		var response = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/query" ), "POST" )
 			.post()
 			.params( [
 				{ type : "header", name: "Content-Type", value: "application/json" },
@@ -203,7 +205,7 @@ class extends="BaseVectorMemory" {
 			include: [ "documents", "metadatas", "embeddings" ]
 		};
 
-		var response = http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/get" )
+		var response = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/get" ), "POST" )
 			.post()
 			.params( [
 				{ type : "header", name: "Content-Type", value: "application/json" },
@@ -237,7 +239,7 @@ class extends="BaseVectorMemory" {
 			include: [ "documents", "metadatas", "embeddings" ]
 		};
 
-		var response = http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/get" )
+		var response = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/get" ), "POST" )
 			.post()
 			.params( [
 				{ type : "header", name: "Content-Type", value: "application/json" },
@@ -268,7 +270,7 @@ class extends="BaseVectorMemory" {
 			ids: [ arguments.id ]
 		};
 
-		var response = http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/delete" )
+		var response = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/delete" ), "POST" )
 			.post()
 			.params( [
 				{ type : "header", name: "Content-Type", value: "application/json" },
@@ -294,7 +296,7 @@ class extends="BaseVectorMemory" {
 			include: [ "documents" ]
 		};
 
-		var getResponse = http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/get" )
+		var getResponse = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/get" ), "POST" )
 			.post()
 			.params( [
 				{ type : "header", name: "Content-Type", value: "application/json" },
@@ -315,7 +317,7 @@ class extends="BaseVectorMemory" {
 			where: arguments.filter
 		};
 
-			var deleteResponse = http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/delete" )
+			var deleteResponse = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/delete" ), "POST" )
 			.post()
 			.params( [
 				{ type : "header", name: "Content-Type", value: "application/json" },
@@ -337,7 +339,7 @@ class extends="BaseVectorMemory" {
 			include: [ "documents" ]  // Minimal data needed
 		};
 
-		var getResponse = http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/get" )
+		var getResponse = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/get" ), "POST" )
 			.post()
 			.params( [
 				{ type : "header", name: "Content-Type", value: "application/json" },
@@ -363,7 +365,7 @@ class extends="BaseVectorMemory" {
 			ids: allData.ids
 		};
 
-		var deleteResponse = http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/delete" )
+		var deleteResponse = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId & "/delete" ), "POST" )
 			.post()
 			.params( [
 				{ type : "header", name: "Content-Type", value: "application/json" },
@@ -411,7 +413,7 @@ class extends="BaseVectorMemory" {
 			payload.metadata.hnsw_space = chromaMetric;
 		}
 
-		var response = http( variables.baseUrl & variables.collectionsPath )
+		var response = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath ), "POST" )
 			.post()
 			.params( [
 				{ type : "header", name: "Content-Type", value: "application/json" },
@@ -445,7 +447,7 @@ class extends="BaseVectorMemory" {
 	 */
 	boolean function collectionExists( required string name ) {
 		// List all collections from tenant/database path
-		var response = http( variables.baseUrl & variables.collectionsPath )
+		var response = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath ), "GET" )
 			.get()
 			.timeout( variables.timeout )
 			.send();
@@ -486,7 +488,7 @@ class extends="BaseVectorMemory" {
 		}
 
 		// Use tenant/database/collection path for deletion
-		var response = http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId )
+		var response = HttpRetry::apply( http( variables.baseUrl & variables.collectionsPath & "/" & variables.collectionId ), "DELETE" )
 			.delete()
 			.timeout( variables.timeout )
 			.send();

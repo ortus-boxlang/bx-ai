@@ -17,6 +17,7 @@
  * @see https://docs.cohere.com/reference/embed
  * @see https://docs.cohere.com/reference/chat
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.util.SchemaBuilder
 import bxModules.bxai.models.middleware.AiMiddlewareResult;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
@@ -784,7 +785,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService" 
 		}
 
 		// Build HTTP request with fluent API
-		var httpRequest = http( getChatURL() )
+		var httpRequest = HttpRetry::apply( http( getChatURL() ), "POST", retriesFor( arguments.chatRequest ) )
 			.method( "POST" )
 			.charset( "utf-8" )
 			.timeout( arguments.chatRequest.getTimeout() )

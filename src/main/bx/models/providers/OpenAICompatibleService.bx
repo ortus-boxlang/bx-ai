@@ -51,6 +51,7 @@
  * })
  * ```
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.providers.capabilities.IAiEmbeddingsService;
 
@@ -201,6 +202,11 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService" 
 				result  = "modelsResult"
 				charset = "utf-8"
 				timeout = 10
+				retry         = retriesFor()
+				retryDelay    = 1
+				retryBackoff  = "exponential"
+				retryMaxDelay = HttpRetry::MAX_DELAY
+				retryOn       = HttpRetry::statusesFor( "GET" )
 			{}
 
 			if ( ( modelsResult.statusCode == 200 || modelsResult.statusCode == "200 OK" ) && modelsResult.keyExists( "filecontent" ) && len( modelsResult.filecontent ) ) {
