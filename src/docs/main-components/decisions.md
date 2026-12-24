@@ -110,6 +110,25 @@ The call wins over the provider settings, which win over the decision settings. 
 
 **Retries need BoxLang 1.20 or later.** A 429 or 503 is sent again up to 3 times, waiting as the `Retry-After` header says, else 1, 2 and 4 seconds, never more than 30. If the provider asks for longer, the request fails at once. On older versions each request is sent once. Retries apply to `run()` and the agent guard too, so a rate limited request is slow rather than failing fast: `retries( 0 )` turns them off.
 
+## Second opinions and who answered
+
+```java
+triage = aiDecide().provider( "typesafe" )
+    .yesNo( "isSpam", "Is this spam?" )
+    .escalateTo( "openai", { between : [ 0.3, 0.7 ], minConfidence : 0.6 } )
+
+result = triage.run( message )
+result.getEscalated()          // [ "isSpam" ] when the first answer was unsure
+result.getAnswer( "isSpam" )   // { type, probability, provider, model }
+result.getTrace( "isSpam" )    // [ { provider, model, used, probability }, ... ]
+```
+
+- Only the unsure questions are asked again: a yes/no probability inside `between`, a choice or score with a confidence under `minConfidence`, or a refusal. The second answer replaces the first, and there is no third step.
+- The third argument holds the request options of the second provider, and its `model`. To escalate to the same provider, pass a bigger `model`.
+- When the second provider fails or refuses, the first answer stays and the provider is in `getMissing()`, so the guard sends it to review.
+- `getTrace()` also lists a failed `fallback()` provider with its `error`, and every answer of a `consensus()`. Errors can hold internal details: do not show the trace to end users.
+- `fallback()` switches when a call fails, `consensus()` always asks every provider, `escalateTo()` asks a second one only when unsure.
+
 ## Collections and routing
 
 ```java

@@ -39,6 +39,10 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	 */
 	property name="consensusProviders" type="array";
 	/**
+	 * Who gives a second opinion, and when: { provider, between, minConfidence, options }. Empty is off.
+	 */
+	property name="escalation" type="struct";
+	/**
 	 * Images judged with the input: URLs or data URIs
 	 */
 	property name="images" type="array";
@@ -70,6 +74,7 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		variables.questions          = {}
 		variables.fallbackProviders  = []
 		variables.consensusProviders = []
+		variables.escalation         = {}
 		variables.images             = []
 		variables.cacheMinutes       = 0
 		variables.maxConcurrency     = 0
@@ -135,6 +140,37 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	 */
 	function consensus( required array providers ){
 		variables.consensusProviders = arguments.providers
+		return this
+	}
+
+	/**
+	 * Ask a second provider about the questions the first one was unsure of. Its answer replaces
+	 * the first one. A refused question is unsure too.
+	 *
+	 * @param provider   The provider of the second opinion
+	 * @param thresholds { between : [ 0.3, 0.7 ], minConfidence : 0.6 }. between is the unsure range of
+	 *                   a yes/no probability, minConfidence applies to choice and score questions.
+	 * @param options    Request options of that provider, and its model
+	 *
+	 * @return This decision, for chaining
+	 *
+	 * @throws InvalidArgument for an unknown or impossible threshold
+	 */
+	function escalateTo( required string provider, struct thresholds = {}, struct options = {} ){
+		var unknown = arguments.thresholds.keyArray().filter( key => !listFindNoCase( "between,minConfidence", key ) )
+		if( !unknown.isEmpty() ){
+			throw( type: "InvalidArgument", message: "Unknown escalation threshold [#unknown.toList()#]. Use between or minConfidence." )
+		}
+		var between = arguments.thresholds.between ?: [ 0.3, 0.7 ]
+		if( !isArray( between ) || between.len() != 2 || between[ 1 ] > between[ 2 ] ){
+			throw( type: "InvalidArgument", message: "The escalation threshold between takes two numbers, the lower one first." )
+		}
+		variables.escalation = {
+			"provider"      : arguments.provider,
+			"between"       : between,
+			"minConfidence" : arguments.thresholds.minConfidence ?: 0.6,
+			"options"       : duplicate( arguments.options )
+		}
 		return this
 	}
 
@@ -497,10 +533,26 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	 * @throws InvalidArgument when a question is not valid. Otherwise the error of the last provider tried.
 	 */
 	any function decideWith( required struct questions, required any input, required struct params, required struct options ){
-		if( variables.consensusProviders.len() ){
-			return decideByConsensus( arguments.questions, arguments.input, arguments.params, arguments.options )
-		}
+		var result = variables.consensusProviders.len()
+			? decideByConsensus( arguments.questions, arguments.input, arguments.params, arguments.options )
+			: decideInOrder( arguments.questions, arguments.input, arguments.params, arguments.options )
+		return escalate( result, arguments.questions, arguments.input, arguments.params, arguments.options )
+	}
 
+	/**
+	 * Ask the provider, then each fallback until one answers
+	 *
+	 * @param questions The questions to answer
+	 * @param input     The content to judge
+	 * @param params    Model params
+	 * @param options   Request options
+	 *
+	 * @return The first response, with the failed providers in its trace
+	 *
+	 * @throws The error of the last provider tried
+	 */
+	private any function decideInOrder( required struct questions, required any input, required struct params, required struct options ){
+		var attempts = []
 		var resolved = resolveDefaults( arguments.params, arguments.options )
 		var chain    = [ resolved.options.provider ].append( variables.fallbackProviders, true )
 		var failure  = ""
@@ -517,14 +569,117 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 			var decisionRequest = new AiDecisionRequest( toStateValue( arguments.input ), arguments.questions, callParams, callOptions, variables.images )
 
 			try {
-				return decideOnce( decisionRequest, callOptions )
+				return decideOnce( decisionRequest, callOptions ).addFailedAttempts( attempts )
 			} catch( any e ){
 				failure = e
+				attempts.append( failedAttempt( chain[ i ], e.message ) )
 				writeLog( text: "Decision with provider [#chain[ i ]#] failed: #e.message#", type: "warning", log: "ai" )
 			}
 		}
 
 		throw( object: failure )
+	}
+
+	/**
+	 * The trace entry of a provider that could not answer
+	 *
+	 * @param provider The provider
+	 * @param error    What went wrong
+	 *
+	 * @return The entry
+	 */
+	private struct function failedAttempt( required string provider, required string error ){
+		return { "provider" : arguments.provider, "model" : "", "used" : false, "error" : arguments.error }
+	}
+
+	/**
+	 * Is an answer too close to call
+	 *
+	 * @param result The first response
+	 * @param name   The question
+	 *
+	 * @return True when a second opinion is due
+	 */
+	private boolean function isUnsure( required any result, required string name ){
+		if( !arguments.result.isAnswered( arguments.name ) ){
+			return true
+		}
+		var answer = arguments.result.getAnswer( arguments.name )
+		if( answer.type == "boolean" ){
+			return answer.probability >= variables.escalation.between[ 1 ] && answer.probability <= variables.escalation.between[ 2 ]
+		}
+		return answer.confidence < variables.escalation.minConfidence
+	}
+
+	/**
+	 * Ask the second provider about the unsure questions. When it fails, the first answers stay and
+	 * the provider is listed as missing, so a guard does not allow on them.
+	 *
+	 * @param result    The first response
+	 * @param questions The questions asked
+	 * @param input     The content to judge
+	 * @param params    Model params
+	 * @param options   Request options
+	 *
+	 * @return The response, updated with the second opinions
+	 */
+	private any function escalate( required any result, required struct questions, required any input, required struct params, required struct options ){
+		if( variables.escalation.isEmpty() ){
+			return arguments.result
+		}
+		var providerName = variables.escalation.provider
+		var model        = variables.escalation.options.model ?: ""
+		// The same provider with the same model would only repeat itself
+		if( !len( model ) && providerName == arguments.result.getProvider() ){
+			return arguments.result
+		}
+		var asked = [ : ]
+		for( var questionName in arguments.questions ){
+			if( isUnsure( arguments.result, questionName.toString() ) ){
+				asked[ questionName.toString() ] = arguments.questions[ questionName ]
+			}
+		}
+		if( asked.isEmpty() ){
+			return arguments.result
+		}
+
+		var resolved    = resolveDefaults( arguments.params, arguments.options )
+		var callParams  = duplicate( resolved.params )
+		var callOptions = duplicate( resolved.options )
+		if( providerName != resolved.options.provider ){
+			callOptions = optionsForOtherProvider( callOptions, providerName )
+		}
+		var own = duplicate( variables.escalation.options )
+		own.delete( "model" )
+		callOptions.append( own, true )
+		callOptions.provider = providerName
+		callParams.delete( "model" )
+		if( len( model ) ){
+			callParams.model = model
+		}
+
+		var decisionRequest = new AiDecisionRequest( toStateValue( arguments.input ), asked, callParams, callOptions, variables.images )
+		var names           = asked.keyArray().map( key => key.toString() )
+		arguments.result.setEscalated( names )
+		try {
+			var again = decideOnce( decisionRequest, callOptions )
+			arguments.result.addUsage( again.getUsage() )
+			for( var name in names ){
+				if( again.isAnswered( name ) ){
+					arguments.result.replaceAnswer( name, again )
+				} else {
+					arguments.result.addTrace( name, { "provider" : providerName, "model" : again.getModel(), "used" : false, "type" : "refusal" } )
+					arguments.result.getMissing().append( providerName )
+				}
+			}
+		} catch( any e ){
+			writeLog( text: "Escalation to provider [#providerName#] failed: #e.message#", type: "warning", log: "ai" )
+			for( var name in names ){
+				arguments.result.addTrace( name, failedAttempt( providerName, e.message ) )
+			}
+			arguments.result.getMissing().append( providerName )
+		}
+		return arguments.result
 	}
 
 	/**
@@ -701,6 +856,7 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		var responses = []
 		var missing   = []
 		var failure   = ""
+		var attempts  = []
 		for( var providerName in variables.consensusProviders ){
 			var callParams  = duplicate( resolved.params )
 			var callOptions = duplicate( resolved.options )
@@ -715,6 +871,7 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 			} catch( any e ){
 				failure = e
 				missing.append( providerName )
+				attempts.append( failedAttempt( providerName, e.message ) )
 				writeLog( text: "Consensus provider [#providerName#] failed: #e.message#", type: "warning", log: "ai" )
 			}
 		}
@@ -732,6 +889,14 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 			}
 		}
 		result.setMissing( missing )
+		// The result is the average: the trace keeps what each member said
+		for( var questionName in arguments.questions ){
+			var entries = []
+			for( var response in responses ){
+				entries.append( duplicate( response.getTrace( questionName.toString() ) ), true )
+			}
+			result.getTrace()[ questionName.toString() ] = entries.append( duplicate( attempts ), true )
+		}
 		return result
 	}
 

@@ -456,6 +456,8 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 				"stage"       : arguments.stage,
 				"toolName"    : arguments.toolName,
 				"question"    : check.question,
+				"provider"    : "",
+				"model"       : "",
 				"probability" : -1,
 				"action"      : "review",
 				"reason"      : "",
@@ -468,6 +470,8 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 					throw( type : "DecisionGuardError", message : failure )
 				}
 				entry.probability = result.getProbability( names[ i ] )
+				entry.provider    = result.getAnswer( names[ i ] ).provider
+				entry.model       = result.getAnswer( names[ i ] ).model
 				// A consensus that lost a member cannot allow anything
 				var incomplete    = !result.getMissing().isEmpty()
 				entry.action      = entry.probability >= ( check.rejectAbove ?: variables.rejectThreshold )
