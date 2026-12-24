@@ -58,8 +58,8 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		var result = variables.decision.decideWith(
 			{ "branch" : { "type" : "choice", "instructions" : variables.question, "criteria" : choices } },
 			arguments.input,
-			variables.decision.getMergedParams(),
-			variables.decision.getMergedOptions()
+			variables.decision.getMergedParams( getMergedParams( arguments.params ) ),
+			variables.decision.getMergedOptions( getMergedOptions( arguments.options ) )
 		)
 
 		var confident = result.isAnswered( "branch" ) && result.getConfidence( "branch" ) >= variables.requiredConfidence

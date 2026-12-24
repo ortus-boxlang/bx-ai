@@ -283,4 +283,99 @@ public class AiDecisionTest extends BaseIntegrationTest {
 		assertThat( get( "sentModels" ) ).isEqualTo( "gpt-6-luna,~typesafe/jev-latest,pplx-decider-latest,jev-latest,jev-1.14" );
 	}
 
+	@DisplayName( "Fallback and consensus providers get neither the first provider's endpoint nor its key or the global key" )
+	@Test
+	public void testEndpointAndKeyStayWithTheirProvider() {
+		Object previous = moduleRecord.settings.get( Key.of( "apiKey" ) );
+		moduleRecord.settings.put( "apiKey", "global-key" );
+		try {
+			run( """
+			     seen = []
+			     // Records where each provider would send, then stops it before any request
+			     listener = ( data ) => {
+			         if( data.decisionRequest.getState() != "endpoint-test" ) { return; }
+			         seen.append( data.service.getName() & "|" & ( data.service.getOptions().decisionURL ?: "" ) & "|" & data.service.getApiKey() )
+			         throw( message: "stop" )
+			     }
+			     boxRegisterInterceptor( listener, "beforeAIDecide" )
+			     primary = aiDecide().provider( "openrouter", { apiKey: "secret", decisionURL: "http://127.0.0.1:1" } ).yesNo( "a", "b" )
+			     try { primary.fallback( "typesafe" ).run( "endpoint-test" ) } catch( any e ){}
+			     try { primary.fallback( [] ).consensus( [ "typesafe" ] ).run( "endpoint-test" ) } catch( any e ){}
+			     boxUnregisterInterceptor( listener, "beforeAIDecide" )
+			     leaks = seen.filter( entry => entry.startsWith( "TypeSafe" ) && entry != "TypeSafe||" ).len()
+			     calls = seen.len()
+			     """ );
+		} finally {
+			moduleRecord.settings.put( Key.of( "apiKey" ), previous );
+		}
+		assertThat( get( "calls" ) ).isEqualTo( 3 );
+		assertThat( get( "leaks" ) ).isEqualTo( 0 );
+	}
+
+	@DisplayName( "Differently configured decisions do not share cached answers" )
+	@Test
+	public void testCacheIsPerConfiguration() {
+		run( """
+		     ask = ( probability, tenant ) => aiDecide()
+		         .provider( "mock", { tenantId: tenant, providerOptions: { mockAnswers: { sharedCacheQuestion: probability } } } )
+		         .cacheFor( 1 ).yesNo( "sharedCacheQuestion", "OK?" ).run( "same" ).getProbability( "sharedCacheQuestion" )
+		     answers = [ ask( 0.9, "a" ), ask( 0.1, "a" ), ask( 0.9, "b" ) ].toList()
+		     """ );
+		assertThat( get( "answers" ) ).isEqualTo( "0.9,0.1,0.9" );
+	}
+
+	@DisplayName( "rank() sorts scores as numbers" )
+	@Test
+	public void testRankIsNumeric() {
+		run( """
+		     ranked = aiDecide().provider( "mock", { providerOptions: { mockAnswers: { rank: ( state ) => val( state ) } } } )
+		         .rank( [ "2", "10", "9" ], "How big?" ).toList()
+		     """ );
+		assertThat( get( "ranked" ) ).isEqualTo( "10,9,2" );
+	}
+
+	@DisplayName( "branch() classifies with the options of the run" )
+	@Test
+	public void testBranchUsesRunOptions() {
+		run( """
+		     routed = aiDecide().provider( "mock" )
+		         .branch( "Where?", { a: ( text ) => "A", b: ( text ) => "B" } )
+		         .run( "x", {}, { providerOptions: { mockAnswers: { branch: "b" } } } )
+		     """ );
+		assertThat( get( "routed" ) ).isEqualTo( "B" );
+	}
+
+	@DisplayName( "The default decision model applies without a default decision provider" )
+	@Test
+	public void testDefaultModelWithoutDefaultProvider() {
+		run( """
+		     settings = getModuleInfo( "bxai" ).settings
+		     previous = duplicate( settings.decisions )
+		     settings.decisions.defaultModel = "custom-model"
+		     model = ""
+		     listener = ( data ) => { if( data.decisionRequest.getState() == "model-test" ) model = data.decisionRequest.getModel() }
+		     boxRegisterInterceptor( listener, "beforeAIDecide" )
+		     previousProvider = settings.provider
+		     settings.provider = "mock"
+		     aiDecide().yesNo( "a", "b" ).run( "model-test" )
+		     settings.provider = previousProvider
+		     settings.decisions = previous
+		     boxUnregisterInterceptor( listener, "beforeAIDecide" )
+		     """ );
+		assertThat( get( "model" ) ).isEqualTo( "custom-model" );
+	}
+
+	@DisplayName( "The output guard also checks Claude and Gemini response shapes" )
+	@Test
+	public void testGuardNativeResponses() {
+		run( """
+		     import bxModules.bxai.models.middleware.security.DecisionGuardMiddleware;
+		     guard = new DecisionGuardMiddleware().using( "mock", { providerOptions: { mockAnswers: { risk: 1 } } } ).checkOutput( "Leaks?" )
+		     claude = guard.wrapLLMCall( {}, () => ( { content: [ { type: "text", text: "secret one" }, { type: "text", text: "secret two" } ] } ) )
+		     gemini = guard.wrapLLMCall( {}, () => ( { candidates: [ { content: { parts: [ { text: "secret one" }, { text: "secret two" } ] } } ] } ) )
+		     leaked = jsonSerialize( claude ) contains "secret" || jsonSerialize( gemini ) contains "secret"
+		     """ );
+		assertThat( get( "leaked" ) ).isEqualTo( false );
+	}
+
 }

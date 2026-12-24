@@ -27,6 +27,7 @@
  */
 import bxModules.bxai.models.middleware.AiMiddlewareResult;
 import bxModules.bxai.models.decisions.AiDecision;
+import bxModules.bxai.models.security.PromptSecurity;
 
 class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 
@@ -130,24 +131,55 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 
 	any function wrapLLMCall( required struct context, required function handler ){
 		var result = arguments.handler()
-		if( !len( variables.outputQuestion ) || isNull( result.choices ) ){
+		if( !len( variables.outputQuestion ) || !isStruct( result ) ){
 			return result
 		}
-		for( var choice in result.choices ){
-			var content = choice.message.content ?: ""
-			if( !isSimpleValue( content ) || !len( content ) ){
-				continue
+
+		// OpenAI compatible: every choice
+		if( result.keyExists( "choices" ) ){
+			for( var choice in result.choices ){
+				var content = choice.message.content ?: ""
+				if( isSimpleValue( content ) && len( content ) ){
+					choice.message.content = guardText( content )
+				}
 			}
-			var verdict = assess( "output", variables.outputQuestion, content )
-			// There is no way to pause a finished answer, so both levels withhold it
-			if( verdict.action != "allow" ){
-				choice.message.content = "[Response withheld: #verdict.reason#]"
+			return result
+		}
+
+		// Gemini can split its answer in several parts: judge and replace them as one
+		if( result.keyExists( "candidates" ) ){
+			for( var candidate in result.candidates ){
+				var parts = candidate.content?.parts ?: []
+				var text  = parts.filter( part => part.keyExists( "text" ) ).map( part => part.text ).toList( char( 10 ) )
+				if( len( text ) ){
+					var guarded = guardText( text )
+					if( guarded != text ){
+						candidate.content.parts = [ { "text" : guarded } ]
+					}
+				}
+			}
+			return result
+		}
+
+		// Claude, Cohere and Bedrock shapes
+		var responseContext = { "result" : result }
+		var text            = PromptSecurity::getResponseText( responseContext )
+		if( len( text ) ){
+			var guarded = guardText( text )
+			if( guarded != text ){
+				PromptSecurity::setResponseText( responseContext, guarded )
 			}
 		}
 		return result
 	}
 
 	// ==================== Internals ====================
+
+	private string function guardText( required string text ){
+		var verdict = assess( "output", variables.outputQuestion, arguments.text )
+		// There is no way to pause a finished answer, so both levels withhold it
+		return verdict.action == "allow" ? arguments.text : "[Response withheld: #verdict.reason#]"
+	}
 
 	private struct function assess( required string stage, required string question, required any state, string toolName = "" ){
 		var entry = {

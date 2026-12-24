@@ -175,7 +175,7 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		for( var i = 1; i <= arguments.items.len(); i++ ){
 			scored.append( { "index" : i, "score" : answers[ i ].getScore( "rank" ) } )
 		}
-		scored.sort( ( first, second ) => compare( second.score, first.score ) )
+		scored.sort( ( first, second ) => sgn( second.score - first.score ) )
 		var source = arguments.items
 		return scored.map( entry => source[ entry.index ] )
 	}
@@ -251,11 +251,9 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		for( var i = 1; i <= chain.len(); i++ ){
 			var callParams  = duplicate( resolved.params )
 			var callOptions = duplicate( resolved.options )
-			// The model and the key belong to the first provider only
 			if( i > 1 ){
+				callOptions = optionsForOtherProvider( callOptions, chain[ i ] )
 				callParams.delete( "model" )
-				callOptions.delete( "apiKey" )
-				callOptions.provider = chain[ i ]
 			}
 
 			// Invalid questions are a programming error and are never retried on another provider
@@ -272,11 +270,45 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		throw( object: failure )
 	}
 
+	/**
+	 * The options of a fallback or consensus provider. The key, endpoint and headers of the first
+	 * provider must never travel to another one, and neither must the global key.
+	 */
+	private struct function optionsForOtherProvider( required struct options, required string providerName ){
+		var result = duplicate( arguments.options )
+		for( var key in [ "apiKey", "decisionURL", "baseURL", "headers" ] ){
+			result.delete( key )
+		}
+		// An empty key makes aiService() use <PROVIDER>_API_KEY only
+		if( arguments.providerName != static.MODULE_SETTINGS.provider ){
+			result.apiKey = ""
+		}
+		result.provider = arguments.providerName
+		return result
+	}
+
 	private any function decideOnce( required any decisionRequest, required struct options ){
+		var service = aiService( arguments.options.provider, arguments.options )
+		// Not isInstanceOf(): subclasses of OpenAIService inherit its interfaces but not the endpoint
+		if( !service.hasCapability( "decision" ) ){
+			throw(
+				type    : "UnsupportedCapability",
+				message : "Unsupported capability: provider [#service.getName()#] does not support decisions. Use a provider that implements IAiDecisionService."
+			)
+		}
+
 		var cacheKey = ""
 		if( variables.cacheMinutes > 0 ){
+			// Everything that can change the answer: the backend, the account, the tenant and the question
 			cacheKey = "bxai-decision-" & hash( jsonSerialize( [
 				arguments.options.provider,
+				service.getApiKey(),
+				arguments.options.decisionURL ?: "",
+				arguments.options.baseURL ?: "",
+				arguments.options.accountId ?: "",
+				arguments.options.headers ?: {},
+				arguments.options.tenantId ?: "",
+				arguments.options.providerOptions ?: {},
 				arguments.decisionRequest.getModel(),
 				arguments.decisionRequest.getState(),
 				arguments.decisionRequest.getQuestions(),
@@ -287,15 +319,6 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 			if( cached.isPresent() ){
 				return cached.get()
 			}
-		}
-
-		var service = aiService( arguments.options.provider, arguments.options )
-		// Not isInstanceOf(): subclasses of OpenAIService inherit its interfaces but not the endpoint
-		if( !service.hasCapability( "decision" ) ){
-			throw(
-				type    : "UnsupportedCapability",
-				message : "Unsupported capability: provider [#service.getName()#] does not support decisions. Use a provider that implements IAiDecisionService."
-			)
 		}
 
 		BoxAnnounce( "beforeAIDecide", { "decisionRequest" : arguments.decisionRequest, "service" : service } )
@@ -322,20 +345,25 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		}
 
 		var decisionSettings = static.MODULE_SETTINGS.decisions ?: {}
-		if( !len( callOptions.provider ?: "" ) && len( decisionSettings.defaultProvider ?: "" ) ){
-			callOptions.provider = decisionSettings.defaultProvider
-			if( !len( callOptions.apiKey ?: "" ) ){
-				if( len( decisionSettings.defaultApiKey ?: "" ) ){
-					callOptions.apiKey = decisionSettings.defaultApiKey
-				} else if( callOptions.provider != static.MODULE_SETTINGS.provider ){
-					callOptions.apiKey = ""
-				}
-			}
+		if( !len( callOptions.provider ?: "" ) ){
+			// The decision default model belongs to the default choice, not to a provider the caller named
 			if( !len( callParams.model ?: "" ) && len( decisionSettings.defaultModel ?: "" ) ){
 				callParams.model = decisionSettings.defaultModel
 			}
+			if( len( decisionSettings.defaultProvider ?: "" ) ){
+				callOptions.provider = decisionSettings.defaultProvider
+				if( !len( callOptions.apiKey ?: "" ) ){
+					if( len( decisionSettings.defaultApiKey ?: "" ) ){
+						callOptions.apiKey = decisionSettings.defaultApiKey
+					} else if( callOptions.provider != static.MODULE_SETTINGS.provider ){
+						callOptions.apiKey = ""
+					}
+				}
+			}
 		}
 
+		// The default profile gives its provider, key and options only, as in aiEmbed(): its params
+		// (model, temperature...) are chat params that a decision endpoint rejects
 		if( !len( callOptions.provider ?: "" ) ){
 			callOptions = ProfileResolver::applyFor( {}, callOptions ).options
 		}
@@ -353,10 +381,8 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		var failure   = ""
 		for( var providerName in variables.consensusProviders ){
 			var callParams  = duplicate( arguments.params )
-			var callOptions = duplicate( arguments.options )
+			var callOptions = optionsForOtherProvider( arguments.options, providerName )
 			callParams.delete( "model" )
-			callOptions.delete( "apiKey" )
-			callOptions.provider = providerName
 			var decisionRequest = new AiDecisionRequest( toStateValue( arguments.input ), arguments.questions, callParams, callOptions, variables.images )
 			try {
 				responses.append( decideOnce( decisionRequest, callOptions ) )
