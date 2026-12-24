@@ -961,8 +961,8 @@ abstract class implements="IAiService" {
 	}
 
 	/**
-	 * Apply the service key, headers and params to a decision request. The service wide params
-	 * are chat params, so only the provider's own settings params are applied.
+	 * Apply the service key, headers and model to a decision request. The params of the service and
+	 * of the provider settings are chat params, so only the params of the call are sent.
 	 *
 	 * @param decisionRequest The request, changed in place
 	 * @param defaultModel    The model to use when the request names none
@@ -971,7 +971,6 @@ abstract class implements="IAiService" {
 		var requestedModel = arguments.decisionRequest.getParams().model ?: ""
 		arguments.decisionRequest
 			.setApiKeyIfEmpty( getAPIKey() )
-			.mergeServiceParams( getProviderSettings().params )
 			.mergeServiceHeaders( variables.headers )
 			.setModelIfEmpty( len( requestedModel ) ? requestedModel : arguments.defaultModel )
 	}

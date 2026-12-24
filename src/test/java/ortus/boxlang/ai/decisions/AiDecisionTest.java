@@ -381,4 +381,115 @@ public class AiDecisionTest extends BaseIntegrationTest {
 		assertThat( get( "leaked" ) ).isEqualTo( false );
 	}
 
+	@DisplayName( "to() does not hand the decision provider's key or endpoint to the next step" )
+	@Test
+	public void testToDoesNotLeakOptions() {
+		run( """
+		     sequence = aiDecide().provider( "mock", { apiKey: "decision-secret", decisionURL: "http://127.0.0.1:1" } )
+		         .yesNo( "a", "b" ).to( aiTransform( r => "next" ) )
+		     leaked = jsonSerialize( sequence.getMergedOptions() ) contains "decision-secret"
+		     """ );
+		assertThat( get( "leaked" ) ).isEqualTo( false );
+	}
+
+	@DisplayName( "Resuming an approved tool call does not check the input again" )
+	@Test
+	public void testResumeSkipsInputCheck() {
+		run( """
+		     import bxModules.bxai.models.middleware.security.DecisionGuardMiddleware;
+		     guard = new DecisionGuardMiddleware().using( "mock", { providerOptions: { mockAnswers: { risk: 0 } } } ).checkInput( "Injection?" )
+		     guard.beforeAgentRun( { input: "hi", options: { _resumeContext: { decision: "approve" } } } )
+		     checksOnResume = guard.getAuditTrail().len()
+		     """ );
+		assertThat( get( "checksOnResume" ) ).isEqualTo( 0 );
+	}
+
+	@DisplayName( "A consensus with a failing or refusing member is never an allow" )
+	@Test
+	public void testPartialConsensusNeedsReview() {
+		run( """
+		     import bxModules.bxai.models.middleware.security.DecisionGuardMiddleware;
+		     check = aiDecide().consensus( [ "mock", "groq" ] )
+		     guard = new DecisionGuardMiddleware()
+		         .withDecision( check.withOptions( { providerOptions: { mockAnswers: { risk: 0 } } } ) )
+		         .checkTools( "Destructive?" )
+		     verdict = guard.beforeToolCall( { toolName: "dropTable", toolArgs: {} } )
+		     suspended = verdict.isSuspended()
+		     """ );
+		assertThat( get( "suspended" ) ).isEqualTo( true );
+	}
+
+	@DisplayName( "A consensus member that is the configured provider keeps its key" )
+	@Test
+	public void testConsensusKeepsOwnKey() {
+		run( """
+		     keys = []
+		     listener = ( data ) => {
+		         if( data.decisionRequest.getState() != "consensus-key-test" ) { return; }
+		         keys.append( data.service.getApiKey() )
+		     }
+		     boxRegisterInterceptor( listener, "beforeAIDecide" )
+		     aiDecide().provider( "mock", { apiKey: "explicit" } ).consensus( [ "mock" ] ).yesNo( "a", "b" ).run( "consensus-key-test" )
+		     boxUnregisterInterceptor( listener, "beforeAIDecide" )
+		     key = keys.first()
+		     """ );
+		assertThat( get( "key" ) ).isEqualTo( "explicit" );
+	}
+
+	@DisplayName( "Chat params from the provider settings are not sent to a decision endpoint" )
+	@Test
+	public void testSettingsParamsStayOutOfDecisions() {
+		Object previous = moduleRecord.settings.get( Key.of( "providers" ) );
+		try {
+			run( """
+			     settings = getModuleInfo( "bxai" ).settings
+			     settings.providers = { openrouter: { params: { temperature: 0.2 } } }
+			     sent = []
+			     listener = ( data ) => {
+			         if( data.decisionRequest.getState() == "params-test" ) { sent.append( data.dataPacket.keyExists( "temperature" ) ) }
+			     }
+			     boxRegisterInterceptor( listener, "onAIDecisionRequest" )
+			     try {
+			         aiDecide().provider( "openrouter", { apiKey: "test", decisionURL: "http://127.0.0.1:1" } ).yesNo( "a", "b" ).run( "params-test" )
+			     } catch( any e ){}
+			     boxUnregisterInterceptor( listener, "onAIDecisionRequest" )
+			     hasTemperature = sent.first()
+			     """ );
+		} finally {
+			moduleRecord.settings.put( Key.of( "providers" ), previous );
+		}
+		assertThat( get( "hasTemperature" ) ).isEqualTo( false );
+	}
+
+	@DisplayName( "The output guard checks content parts and does not show provider errors to the user" )
+	@Test
+	public void testOutputGuardPartsAndErrors() {
+		run( """
+		     import bxModules.bxai.models.middleware.security.DecisionGuardMiddleware;
+		     response = () => ( { choices: [ { message: { content: [ { type: "text", text: "the password is 1234" } ] } } ] } )
+		     risky = new DecisionGuardMiddleware().using( "mock", { providerOptions: { mockAnswers: { risk: 1 } } } ).checkOutput( "Leaks secrets?" )
+		     withheld = jsonSerialize( risky.wrapLLMCall( {}, response ) ) contains "1234"
+		     broken = new DecisionGuardMiddleware().using( "mock", { providerOptions: { mockFailure: true } } ).checkOutput( "Leaks secrets?" )
+		     text = broken.wrapLLMCall( {}, () => ( { choices: [ { message: { content: "hello" } } ] } ) ).choices[ 1 ].message.content
+		     detail = broken.getAuditTrail()[ 1 ].reason
+		     """ );
+		assertThat( get( "withheld" ) ).isEqualTo( false );
+		assertThat( get( "text" ).toString() ).isEqualTo( "[Response withheld by the decision guard]" );
+		assertThat( get( "detail" ).toString() ).contains( "could not check" );
+	}
+
+	@DisplayName( "pick() refuses duplicate names, and a changed answer does not change the cache" )
+	@Test
+	public void testPickNamesAndCacheCopies() {
+		assertThrows( Exception.class,
+		    () -> run( "aiDecide().provider( 'mock', { providerOptions: { mockAnswers: { pick: 'A' } } } ).pick( [ 'A', 'a', 'b' ], 'Which?' )" ) );
+		run( """
+		     check = aiDecide().provider( "mock", { providerOptions: { mockAnswers: { mutated: 0.1 } } } ).cacheFor( 1 ).yesNo( "mutated", "b" )
+		     check.run( "copy-test" ).getAnswer( "mutated" ).probability = 0.99
+		     check.run( "copy-test" ).getAnswer( "mutated" ).probability = 0.99
+		     probability = check.run( "copy-test" ).getProbability( "mutated" )
+		     """ );
+		assertThat( ( ( Number ) get( "probability" ) ).doubleValue() ).isEqualTo( 0.1 );
+	}
+
 }

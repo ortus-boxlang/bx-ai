@@ -195,12 +195,13 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	 * @return Continue, cancel or suspend
 	 */
 	AiMiddlewareResult function beforeAgentRun( required struct context ){
-		if( !len( variables.inputQuestion ) ){
+		// agent.resume() runs again with the input that already got this far
+		if( !len( variables.inputQuestion ) || !isNull( arguments.context.options?._resumeContext ) ){
 			return AiMiddlewareResult.continue()
 		}
 		var verdict = assess( "input", variables.inputQuestion, arguments.context.input )
 		if( verdict.action == "reject" ){
-			return AiMiddlewareResult.cancel( verdict.reason )
+			return AiMiddlewareResult.cancel( "The decision guard rejected this request" )
 		}
 		if( verdict.action == "review" ){
 			return AiMiddlewareResult.suspend( { "reason" : verdict.reason, "stage" : "input" } )
@@ -227,7 +228,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 			toolName
 		)
 		if( verdict.action == "reject" ){
-			return AiMiddlewareResult.reject( verdict.reason )
+			return AiMiddlewareResult.reject( "The decision guard judged this call too risky" )
 		}
 		if( verdict.action == "review" ){
 			return AiMiddlewareResult.suspend( { "reason" : verdict.reason, "toolName" : toolName } )
@@ -253,8 +254,15 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		if( result.keyExists( "choices" ) ){
 			for( var choice in result.choices ){
 				var content = choice.message.content ?: ""
-				if( isSimpleValue( content ) && len( content ) ){
-					choice.message.content = guardText( content )
+				var parts   = isArray( content ) ? content : []
+				var text    = isSimpleValue( content )
+					? content
+					: parts.filter( part => isStruct( part ) && part.keyExists( "text" ) ).map( part => part.text ).toList( char( 10 ) )
+				if( len( text ) ){
+					var guarded = guardText( text )
+					if( guarded != text ){
+						choice.message.content = guarded
+					}
 				}
 			}
 			return result
@@ -299,7 +307,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	private string function guardText( required string text ){
 		var verdict = assess( "output", variables.outputQuestion, arguments.text )
 		// There is no way to pause a finished answer, so both levels withhold it
-		return verdict.action == "allow" ? arguments.text : "[Response withheld: #verdict.reason#]"
+		return verdict.action == "allow" ? arguments.text : "[Response withheld by the decision guard]"
 	}
 
 	/**
@@ -332,12 +340,20 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 				variables.decision.getMergedOptions()
 			)
 			entry.probability = result.getProbability( "risk" )
+			// A consensus that lost a member cannot allow anything
+			var incomplete    = !result.getMissing().isEmpty()
 			entry.action      = entry.probability >= variables.rejectThreshold
 				? "reject"
-				: ( entry.probability >= variables.reviewThreshold ? "review" : "allow" )
+				: ( entry.probability >= variables.reviewThreshold || incomplete ? "review" : "allow" )
 			entry.reason      = "Decision guard: [#arguments.question#] scored #entry.probability#"
+			if( incomplete ){
+				entry.reason &= ", without an answer from #result.getMissing().toList()#"
+			}
 		} catch( any e ){
-			entry.reason = "Decision guard could not check this #arguments.stage#: #e.message#"
+			// The provider's error stays in the audit trail and the log: people only see that it failed
+			entry.reason = "Decision guard could not check this #arguments.stage#"
+			entry.error  = e.message
+			writeLog( text: "#entry.reason#: #e.message#", type: "warning", log: "ai" )
 		}
 
 		variables.auditTrail.append( entry )

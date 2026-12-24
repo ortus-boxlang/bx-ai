@@ -69,6 +69,8 @@ Module settings:
 "decisions": { "defaultProvider": "novita", "defaultModel": "", "defaultApiKey": "" }
 ```
 
+OpenAI decisions use `options.decisionURL`, not `baseURL`: set it when you go through a proxy.
+
 `fallback()` providers use their own default model and key. `consensus( [ "novita", "openrouter" ] )` asks all of them and averages the probabilities.
 
 A question the provider refuses counts as not answered: reading it throws `DecisionUnanswered`.
@@ -128,7 +130,10 @@ agent = aiAgent( tools: tools, middleware: guard, checkpointer: aiMemory( "cache
 - A check that fails or is refused is never an allow: it goes to review.
 - `shadow()` records without blocking. Read `getAuditTrail()` or listen to `onAIDecisionGuard`.
 - Limits: a suspended input cannot be resumed, and output is checked on non streaming calls only.
-- Keep hard rules (for example `GuardrailMiddleware` blocked tools) for what must never happen.
+- A `consensus()` with a member that fails or refuses goes to review, never allow.
+- Users see a generic message. The score, question and any provider error are in the audit trail.
+- A rejected input on `agent.stream()` sends no chunks.
+- Keep hard rules (for example `GuardrailMiddleware` blocked tools) for what must never happen, and list them **before** this guard. The first middleware to stop a call wins, and resuming an approved call does not run the checks again.
 
 ## Events
 

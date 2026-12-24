@@ -19,6 +19,7 @@
  * @since 3.9.0
  */
 import bxModules.bxai.models.runnables.AiBaseRunnable;
+import bxModules.bxai.models.runnables.AiRunnableSequence;
 import bxModules.bxai.models.requests.AiDecisionRequest;
 import bxModules.bxai.models.responses.AiDecisionResponse;
 import bxModules.bxai.models.util.ProfileResolver;
@@ -256,6 +257,18 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		arguments.onChunk( run( arguments.input, arguments.params, arguments.options ), { step : "decision" } )
 	}
 
+	/**
+	 * Chain this decision with another runnable. Unlike other runnables the options are not handed to
+	 * the sequence: they hold this provider's key and endpoint, which the next step must never get.
+	 *
+	 * @next The runnable that receives the response
+	 *
+	 * @return A new sequence
+	 */
+	public IAiRunnable function to( required IAiRunnable next ){
+		return new AiRunnableSequence( [ this, arguments.next ] )
+	}
+
 	// ==================== Collections ====================
 
 	/**
@@ -309,6 +322,9 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	 * @throws InvalidArgument when there are more than 255 candidates
 	 */
 	any function pick( required array candidates, required string question, any input = "" ){
+		if( arguments.candidates.isEmpty() ){
+			throw( type: "InvalidArgument", message: "pick() needs at least one candidate." )
+		}
 		if( arguments.candidates.len() < 2 ){
 			return arguments.candidates.first()
 		}
@@ -318,7 +334,11 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		var choices = {}
 		var byName  = {}
 		for( var candidate in arguments.candidates ){
-			var described               = describeCandidate( candidate )
+			var described = describeCandidate( candidate )
+			// Names are case insensitive: two alike would silently become one choice
+			if( choices.keyExists( described.name ) ){
+				throw( type: "InvalidArgument", message: "pick() needs unique names: [#described.name#] appears twice." )
+			}
 			choices[ described.name ]   = described.description
 			byName[ described.name ]    = candidate
 		}
@@ -481,7 +501,8 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 			] ), "SHA-256" )
 			var cached = cache().get( cacheKey )
 			if( cached.isPresent() ){
-				return cached.get()
+				// A copy, so a caller that changes an answer does not change the cache
+				return duplicate( cached.get() )
 			}
 		}
 
@@ -490,7 +511,7 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		BoxAnnounce( "afterAIDecide", { "decisionRequest" : arguments.decisionRequest, "service" : service, "result" : result } )
 
 		if( len( cacheKey ) ){
-			cache().set( cacheKey, result, createTimespan( 0, 0, variables.cacheMinutes, 0 ) )
+			cache().set( cacheKey, duplicate( result ), createTimespan( 0, 0, variables.cacheMinutes, 0 ) )
 		}
 		return result
 	}
@@ -559,31 +580,49 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	 * @throws The last provider error when none answers
 	 */
 	private any function decideByConsensus( required struct questions, required any input, required struct params, required struct options ){
+		var resolved  = resolveDefaults( arguments.params, arguments.options )
 		var responses = []
+		var missing   = []
 		var failure   = ""
 		for( var providerName in variables.consensusProviders ){
-			var callParams  = duplicate( arguments.params )
-			var callOptions = optionsForOtherProvider( arguments.options, providerName )
-			callParams.delete( "model" )
+			var callParams  = duplicate( resolved.params )
+			var callOptions = duplicate( resolved.options )
+			// The configured provider keeps its model, key and endpoint. The others get none of them.
+			if( providerName != resolved.options.provider ){
+				callOptions = optionsForOtherProvider( callOptions, providerName )
+				callParams.delete( "model" )
+			}
 			var decisionRequest = new AiDecisionRequest( toStateValue( arguments.input ), arguments.questions, callParams, callOptions, variables.images )
 			try {
 				responses.append( decideOnce( decisionRequest, callOptions ) )
 			} catch( any e ){
 				failure = e
+				missing.append( providerName )
 				writeLog( text: "Consensus provider [#providerName#] failed: #e.message#", type: "warning", log: "ai" )
 			}
 		}
 		if( responses.isEmpty() ){
 			throw( object: failure )
 		}
-		return combine( arguments.questions, responses )
+		var result = combine( arguments.questions, responses )
+		// A member that refused one of the questions did not answer in full either
+		for( var response in responses ){
+			for( var questionName in arguments.questions ){
+				if( !response.isAnswered( questionName.toString() ) ){
+					missing.append( response.getProvider() )
+					break
+				}
+			}
+		}
+		result.setMissing( missing )
+		return result
 	}
 
 	/**
 	 * Average the answers of several responses, question by question
 	 *
-	 * @param questions The questions asked
-	 * @param responses The responses of the providers
+	 * @questions The questions asked
+	 * @responses The responses of the providers
 	 *
 	 * @return An AiDecisionResponse whose model and provider are "consensus"
 	 */

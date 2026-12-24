@@ -90,7 +90,8 @@ class extends="BaseService" implements="IAiDecisionService" {
 		for( var questionName in questions ){
 			var dataPacket = preRequest(
 				arguments.decisionRequest,
-				DecisionProtocol::toAutoTrust( arguments.decisionRequest, questions[ questionName ] ),
+				DecisionProtocol::toAutoTrust( arguments.decisionRequest, questions[ questionName ] )
+					.append( arguments.decisionRequest.getParams().filter( ( key, value ) => key != "model" ), false ),
 				"decision"
 			)
 			var response = sendDecisionRequest(

@@ -1809,6 +1809,7 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 		prepareDecision( arguments.decisionRequest, "gpt-6-luna" )
 
 		var dataPacket = DecisionProtocol::toOpenAI( arguments.decisionRequest )
+		dataPacket.append( arguments.decisionRequest.getParams().filter( ( key, value ) => key != "model" ), false )
 		dataPacket     = preRequest( arguments.decisionRequest, dataPacket, "decision" )
 		var response   = sendDecisionRequest( arguments.decisionRequest, dataPacket, variables.options.decisionURL ?: "https://api.openai.com/v1/decisions" )
 
