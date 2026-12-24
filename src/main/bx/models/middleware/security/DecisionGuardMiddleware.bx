@@ -32,6 +32,41 @@ import bxModules.bxai.models.security.PromptSecurity;
 class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 
 	/**
+	 * The decision that answers the checks
+	 */
+	property name="decision";
+
+	/**
+	 * The risk question of the input. Empty skips the check.
+	 */
+	property name="inputQuestion" type="string" default="";
+
+	/**
+	 * The risk question of every tool call. Empty skips the check.
+	 */
+	property name="toolQuestion" type="string" default="";
+
+	/**
+	 * The risk question of the output. Empty skips the check.
+	 */
+	property name="outputQuestion" type="string" default="";
+
+	/**
+	 * The risk from which a human is asked
+	 */
+	property name="reviewThreshold" type="numeric" default=0.5;
+
+	/**
+	 * The risk from which the action is rejected
+	 */
+	property name="rejectThreshold" type="numeric" default=0.9;
+
+	/**
+	 * Record checks without blocking anything
+	 */
+	property name="isShadow" type="boolean" default=false;
+
+	/**
 	 * Every check made: { stage, toolName, question, probability, action, reason, shadow, timestamp }
 	 */
 	property name="auditTrail" type="array";

@@ -20,6 +20,21 @@
 class {
 
 	/**
+	 * The AiDecisionResponse being matched
+	 */
+	property name="response";
+
+	/**
+	 * The question to match on
+	 */
+	property name="name" type="string";
+
+	/**
+	 * Whether an action has already run
+	 */
+	property name="matched" type="boolean" default=false;
+
+	/**
 	 * The value returned by the action that ran, or an empty string when none ran or it returned nothing
 	 */
 	property name="value" default="";

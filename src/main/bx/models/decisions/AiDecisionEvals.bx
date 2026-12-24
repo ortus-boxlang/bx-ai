@@ -19,6 +19,21 @@
 class {
 
 	/**
+	 * The decision to measure
+	 */
+	property name="decision";
+
+	/**
+	 * [ { input, expected : { questionName : value } } ]
+	 */
+	property name="samples" type="array";
+
+	/**
+	 * The probability from which a boolean counts as yes
+	 */
+	property name="cutoff" type="numeric" default=0.5;
+
+	/**
 	 * Create an evaluation run
 	 *
 	 * @param decision The decision to measure
