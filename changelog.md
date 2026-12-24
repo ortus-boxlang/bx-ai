@@ -16,13 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New `decision` capability** (`IAiDecisionService`) on Novita, OpenRouter, TypeSafe, Perplexity, Cloudflare, OpenAI and the mock provider. `novita` and `typesafe` are new providers.
 - `fallback()`, `consensus()`, `cacheFor()`, `branch()`, `filter()`, `rank()`, `pick()`, `selectTools()` and `evals()` on a decision.
 - `DecisionGuardMiddleware` checks agent input, tool calls and output, with human review, shadow mode and an audit trail.
-- Images in decisions with `image()` on Perplexity, OpenRouter, Cloudflare and TypeSafe (beta), besides OpenAI and Novita.
+- Images in decisions with `image()` on Perplexity, OpenRouter, Cloudflare and TypeSafe (beta), besides OpenAI and Novita. `image()` returns a copy of the decision, so a reused decision does not collect images; a decision set uses `addImage()` in `configure()`.
 - `concurrency()` limits how many items `filter()`, `rank()` and `selectTools()` judge at once (default 10).
 - Decision requests retry a 429 or 503 on BoxLang 1.20+, honoring `Retry-After`. `retries()` changes the count (default 3).
 - New settings block `decisions` and events `beforeAIDecide`, `afterAIDecide`, `onAIDecisionRequest`, `onAIDecisionResponse`, `onAIDecisionGuard`.
 
 ### 🐛 Fixed
 
+- `to()` no longer hands a step's API key, endpoint or headers to the rest of the pipeline, where they reached the next step's provider.
 - **A provider is no longer sent the module `apiKey` in place of its own key.** Every request was seeded with the module level `apiKey`, and a key on the request beats the key of the service. So with a global `apiKey` set, a call to any other provider sent that key in its auth header (`Authorization`, `x-api-key` for Claude, the URL for Gemini), even when `<PROVIDER>_API_KEY` was set or a key was passed to `aiService()`. This reached `aiChat()`, `aiChatStream()`, `aiEmbed()` and a service called with `aiChatRequest()`. A request now only carries a key the caller passed in its options. Otherwise the service resolves it as documented: its own key, then `<PROVIDER>_API_KEY`, then the module `apiKey` as the last fallback. Nothing changes for a provider that has no key of its own. `GeminiService` and `CohereService` chat now also take the key of their service, which they only got from that seeding before.
 - **Gemini no longer puts the API key in the URL.** Chat, streaming, embeddings, speech, transcription and images sent it as `?key=`, where it ends up in proxy and access logs, and in the `ai` log of an image request with `logRequest` on. It now travels in the `x-goog-api-key` header, as streaming speech already did.
 - **Voyage embeddings work again.** `VoyageService.embeddings()` called a parent method that `BaseService` does not have, so every call failed with `Method 'embeddings' not found`.

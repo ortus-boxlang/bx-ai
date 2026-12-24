@@ -41,6 +41,11 @@ class {
 		var isDecision = !isNull( arguments.state ) && isObject( arguments.state ) && isInstanceOf( arguments.state, "bxModules.bxai.models.decisions.AiDecision" )
 		var decision   = isDecision ? arguments.state : new AiDecision()
 
+		// Never change a decision the caller passed in: others may be using it
+		if( isDecision && ( !isNull( arguments.questions ) || !arguments.params.isEmpty() || !arguments.options.isEmpty() ) ){
+			decision = decision.copy()
+		}
+
 		decision.withParams( arguments.params )
 		decision.withOptions( arguments.options )
 
