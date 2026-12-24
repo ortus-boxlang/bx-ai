@@ -162,6 +162,23 @@ public class HttpRetryTest extends BaseIntegrationTest {
 		assertThat( calls.get() ).isEqualTo( retriedCalls() );
 	}
 
+	@DisplayName( "retries() works on the fluent image, speech and transcription builders" )
+	@Test
+	public void testFluentRetries() {
+		run( """
+		     result = [
+		         aiImage().prompt( "a cat" ).retries( 4 ).getRetries(),
+		         aiSpeak().of( "hi" ).retries( 5 ).getRetries(),
+		         aiTranscribe().retries( 6 ).getRetries(),
+		         aiChatRequest( "hi" ).retries( 2 ).getRetries(),
+		         aiImage().retries( 0 ).withOptions( { timeout: 5 } ).getRetries()
+		     ].toList()
+		     try { aiSpeak().of( "hi" ).provider( "openai" ).apiKey( "test" ).withOptions( { speechURL: url, baseURL: url } ).retries( 0 ).speak() } catch( any e ){ error = e.message }
+		     """ );
+		assertThat( variables.get( Key.of( "result" ) ).toString() ).isEqualTo( "4,5,6,2,0" );
+		assertThat( calls.get() ).isEqualTo( 1 );
+	}
+
 	@DisplayName( "The call beats the provider settings, which beat the global setting" )
 	@Test
 	public void testPrecedence() {

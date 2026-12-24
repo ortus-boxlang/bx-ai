@@ -227,6 +227,18 @@ abstract class{
 	}
 
 	/**
+	 * How often a rate limited (429) or unavailable (503) request is retried. Needs BoxLang 1.20+.
+	 *
+	 * @times 0 turns retries off
+	 *
+	 * @return The same request, for chaining
+	 */
+	function retries( required numeric times ){
+		variables.retries = arguments.times
+		return this
+	}
+
+	/**
 	 * Add a header to the request
 	 *
 	 * @name The name of the header
