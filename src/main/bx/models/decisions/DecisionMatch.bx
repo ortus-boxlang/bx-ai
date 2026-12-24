@@ -20,6 +20,11 @@
 class {
 
 	/**
+	 * The value returned by the action that ran, or an empty string when none ran or it returned nothing
+	 */
+	property name="value" default="";
+
+	/**
 	 * Create a matcher over one answer
 	 *
 	 * @param response The AiDecisionResponse
@@ -74,15 +79,6 @@ class {
 		if( !variables.matched ){
 			run( arguments.action )
 		}
-		return variables.value
-	}
-
-	/**
-	 * The value returned by the action that ran
-	 *
-	 * @return The value, or an empty string when none ran or it returned nothing
-	 */
-	any function getValue(){
 		return variables.value
 	}
 

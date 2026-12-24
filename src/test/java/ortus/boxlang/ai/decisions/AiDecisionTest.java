@@ -57,11 +57,13 @@ public class AiDecisionTest extends BaseIntegrationTest {
 		         .above( 0.9, () => "drop" )
 		         .above( 0.5, () => "review" )
 		         .otherwise( () => "send" )
+		     value = check.run( "hello" ).match( "isSpam" ).above( 0.5, () => "kept" ).getValue()
 		     piped = check.transform( r => r.isYes( "isSpam" ) ).run( "hello" )
 		     later = check.runAsync( "hello" ).get().getProbability( "isSpam" )
 		     fromBif = aiDecide( check ).run( "hello" ).isYes( "isSpam" )
 		     """ );
 		assertThat( get( "matched" ) ).isEqualTo( "review" );
+		assertThat( variables.get( Key.of( "value" ) ) ).isEqualTo( "kept" );
 		assertThat( get( "piped" ) ).isEqualTo( true );
 		assertThat( get( "fromBif" ) ).isEqualTo( true );
 	}
