@@ -142,6 +142,8 @@ Below is the full reference of every setting you can place under `settings` in `
                 },
 
                 "timeout": 90,
+                // Retries of a 429 or 503 (BoxLang 1.20+). 0 turns them off.
+                "retries": 3,
 
                 "logRequest": false,
                 "logRequestToConsole": false,

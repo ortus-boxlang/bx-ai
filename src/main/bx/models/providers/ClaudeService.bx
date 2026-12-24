@@ -13,6 +13,7 @@
  * governing permissions and limitations under the License.
  * ----------------------------------------------------------------------------------
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.util.SchemaBuilder;
 import bxModules.bxai.models.middleware.AiMiddlewareResult;
@@ -169,7 +170,7 @@ class extends="BaseService" implements="IAiChatService" {
 			return
 		}
 
-		var httpRequest = http( getChatURL() )
+		var httpRequest = HttpRetry::apply( http( getChatURL() ), "POST", retriesFor( arguments.chatRequest ) )
 			.method( "POST" )
 			.charset( "utf-8" )
 			.timeout( arguments.chatRequest.getTimeout() )

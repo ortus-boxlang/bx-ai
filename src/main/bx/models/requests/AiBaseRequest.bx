@@ -72,6 +72,11 @@ abstract class{
 	property name="timeout" type="numeric";
 
 	/**
+	 * Times a rate limited request is retried. -1 uses the settings. Needs BoxLang 1.20+.
+	 */
+	property name="retries" type="numeric" default=-1;
+
+	/**
 	 * Base URL for the provider API (optional override for the service's default)
 	 * Used by OpenAI-compatible services for custom endpoints
 	 */
@@ -186,6 +191,7 @@ abstract class{
 	 */
 	function init(){
 		variables.timeout = static.DEFAULT_HTTP_TIMEOUT
+		variables.retries = -1
 	}
 
 	/**
@@ -198,6 +204,9 @@ abstract class{
 	 * @return Merged options struct with all defaults applied
 	 */
 	struct function prepareOptions( struct options = {}, struct methodDefaults = {} ) {
+		// Only the caller's own value: the module setting is read later, after the provider's
+		variables.retries = arguments.options.retries ?: -1
+
 		var prepared = {}
 			// Start with module settings (lowest priority)
 			.append( static.MODULE_SETTINGS, true )

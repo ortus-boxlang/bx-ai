@@ -1,3 +1,5 @@
+import bxModules.bxai.models.util.HttpRetry;
+
 /**
  * Milvus Vector Database Implementation (REST API)
  *
@@ -662,7 +664,7 @@ class extends="BaseVectorMemory" {
 		struct body = {}
 	) {
 		// Build HTTP request
-		var httpService = http( variables.baseUrl & arguments.path )
+		var httpService = HttpRetry::apply( http( variables.baseUrl & arguments.path ), arguments.method )
 			.method( arguments.method )
 			.charset( "UTF-8" )
 			.timeout( variables.timeout )

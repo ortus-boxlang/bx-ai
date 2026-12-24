@@ -437,6 +437,7 @@ class extends="AiBaseRequest" {
 		if ( arguments.options.keyExists( "format" ) )              variables.format              = arguments.options.format.lCase()
 		if ( arguments.options.keyExists( "outputCompression" ) )   variables.params.output_compression = arguments.options.outputCompression
 		if ( arguments.options.keyExists( "timeout" ) )             variables.timeout             = arguments.options.timeout
+		if ( arguments.options.keyExists( "retries" ) ) variables.retries = arguments.options.retries
 		if ( arguments.options.keyExists( "n" ) )                   variables.n                   = arguments.options.n
 		if ( arguments.options.keyExists( "logRequest" ) )          variables.logRequest          = arguments.options.logRequest
 		if ( arguments.options.keyExists( "logRequestToConsole" ) ) variables.logRequestToConsole = arguments.options.logRequestToConsole
@@ -505,6 +506,7 @@ class extends="AiBaseRequest" {
 				format               : variables.format,
 				outputFile           : variables.outputFile,
 				timeout              : variables.timeout,
+				retries : variables.retries,
 				n                    : variables.n,
 				logRequest           : variables.logRequest,
 				logRequestToConsole  : variables.logRequestToConsole,

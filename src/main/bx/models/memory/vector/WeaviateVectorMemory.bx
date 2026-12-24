@@ -1,3 +1,5 @@
+import bxModules.bxai.models.util.HttpRetry;
+
 /**
  * [BoxLang]
  *
@@ -587,7 +589,7 @@ class extends="BaseVectorMemory" {
 		boolean debug = false
 	) {
 		// Build HTTP request
-		var httpService = http( variables.baseUrl & arguments.path )
+		var httpService = HttpRetry::apply( http( variables.baseUrl & arguments.path ), arguments.method )
 			.method( arguments.method )
 			.throwOnError( false )
 			.charset( "UTF-8" )

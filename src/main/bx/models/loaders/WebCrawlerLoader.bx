@@ -1,3 +1,5 @@
+import bxModules.bxai.models.util.HttpRetry;
+
 /**
  * [BoxLang]
  *
@@ -196,7 +198,7 @@ class extends="BaseDocumentLoader" {
 	 * @return Struct with content, metadata, and html or null
 	 */
 	private any function loadPage( required string pageUrl ) {
-		var response = http( url: arguments.pageUrl )
+		var response = HttpRetry::apply( http( url: arguments.pageUrl ), "GET" )
 			.timeout( variables.config.timeout )
 			.header( "User-Agent", variables.config.userAgent )
 			.header( "Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" )

@@ -30,6 +30,7 @@
  * - embeddingsURL : The embeddings endpoint URL
  * - params        : Default request parameters
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.decisions.DecisionProtocol;
 import bxModules.bxai.models.util.SchemaBuilder;
 import bxModules.bxai.models.security.PromptSecurity;
@@ -372,6 +373,11 @@ abstract class implements="IAiService" {
 			result  = "chatResult"
 			charset = "utf-8"
 			timeout = arguments.chatRequest.getTimeout()
+			retry         = retriesFor( arguments.chatRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
 
@@ -516,7 +522,7 @@ abstract class implements="IAiService" {
 		}
 
 		// Build HTTP request with fluent API
-		var httpRequest = http( arguments.chatUrl )
+		var httpRequest = HttpRetry::apply( http( arguments.chatUrl ), "POST", retriesFor( arguments.chatRequest ) )
 			.method( "POST" )
 			.charset( "utf-8" )
 			.timeout( arguments.chatRequest.getTimeout() )
@@ -850,6 +856,11 @@ abstract class implements="IAiService" {
 			result  = "embeddingResult"
 			charset = "utf-8"
 			timeout = arguments.embeddingRequest.getTimeout()
+			retry         = retriesFor( arguments.embeddingRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
 
@@ -1032,23 +1043,37 @@ abstract class implements="IAiService" {
 	}
 
 	/**
-	 * The retries of a decision request: the call's, else the provider's settings, else the decision
-	 * settings, else 3
+	 * The retries of a request: the call's, else the provider's settings, else the module settings, else 3
+	 *
+	 * @param aiRequest The request, when there is one
+	 *
+	 * @return 0 or more
+	 */
+	public numeric function retriesFor( any aiRequest ){
+		return HttpRetry::retries(
+			isNull( arguments.aiRequest ) ? -1 : arguments.aiRequest.getRetries(),
+			variables.providerSlug,
+			variables.name
+		)
+	}
+
+	/**
+	 * Decisions can set their own retries: the call's, else providers.x.decisions.retries, else
+	 * providers.x.retries, else decisions.retries, else the module settings
 	 *
 	 * @param decisionRequest The request
 	 *
 	 * @return 0 or more
 	 */
 	private numeric function decisionRetries( required AiDecisionRequest decisionRequest ){
-		var retries = arguments.decisionRequest.getRetries()
-		if( retries < 0 ){
+		var requested = arguments.decisionRequest.getRetries()
+		if( requested < 0 ){
 			// getProviderSettings() keeps only params and options, so read the raw entry
 			var providers = static.MODULE_SETTINGS.providers ?: {}
-			retries       = ( providers[ variables.providerSlug ] ?: providers[ variables.name ] ?: {} ).decisions?.retries
-				?: static.MODULE_SETTINGS.decisions?.retries
-				?: 3
+			var entry     = providers[ variables.providerSlug ] ?: providers[ variables.name ] ?: {}
+			requested     = entry.decisions?.retries ?: entry.retries ?: static.MODULE_SETTINGS.decisions?.retries ?: -1
 		}
-		return max( 0, int( val( retries ) ) )
+		return HttpRetry::retries( val( requested ) )
 	}
 
 	/**

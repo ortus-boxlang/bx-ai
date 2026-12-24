@@ -1,0 +1,75 @@
+/**
+ * Retries of outgoing HTTP requests.
+ *
+ * BoxLang 1.20+ retries a request itself. Older runtimes ignore the retry attributes of bx:http,
+ * and http() requests are left alone, so there every request is sent once.
+ *
+ * A request that changes something is only retried when the server says it did not run it (429, 503).
+ * A read is also retried on a timeout or a gateway error.
+ */
+class {
+
+	static {
+		MODULE_SETTINGS = getModuleInfo( "bxai" ).settings
+		DEFAULT_RETRIES = 3
+		MAX_DELAY       = 30
+		VERSION         = listToArray( server.boxlang.version, "." )
+		SUPPORTED       = val( VERSION[ 1 ] ) > 1 || val( VERSION[ 2 ] ) >= 20
+	}
+
+	/**
+	 * How many retries a request gets: the call's own value, else the provider's settings, else the
+	 * module settings, else 3
+	 *
+	 * @param requested    The value of the call, -1 when it has none
+	 * @param providerSlug The provider the request goes to, if any
+	 * @param providerName The display name of that provider
+	 *
+	 * @return 0 or more
+	 */
+	static numeric function retries( numeric requested = -1, string providerSlug = "", string providerName = "" ){
+		if( arguments.requested >= 0 ){
+			return int( arguments.requested )
+		}
+		var providers = static.MODULE_SETTINGS.providers ?: {}
+		var retries   = ( providers[ arguments.providerSlug ] ?: providers[ arguments.providerName ] ?: {} ).retries
+			?: static.MODULE_SETTINGS.retries
+			?: static.DEFAULT_RETRIES
+		return max( 0, int( val( retries ) ) )
+	}
+
+	/**
+	 * The status codes worth retrying for an HTTP method
+	 *
+	 * @param method The HTTP method
+	 *
+	 * @return A comma separated list
+	 */
+	static string function statusesFor( required string method ){
+		return listFindNoCase( "GET,HEAD", arguments.method ) ? "408,429,502,503,504" : "429,503"
+	}
+
+	/**
+	 * Turn retries on for an http() request. It does nothing before BoxLang 1.20.
+	 *
+	 * @param httpRequest The request built with http()
+	 * @param method      The HTTP method it uses
+	 * @param retries     How many times to retry. -1 uses the settings.
+	 *
+	 * @return The same request, for chaining
+	 */
+	static any function apply( required any httpRequest, required string method, numeric retries = -1 ){
+		var times = static.retries( arguments.retries )
+		if( static.SUPPORTED && times > 0 ){
+			arguments.httpRequest.withRetry( {
+				"times"    : times,
+				"delay"    : 1,
+				"backoff"  : "exponential",
+				"maxDelay" : static.MAX_DELAY,
+				"on"       : static.statusesFor( arguments.method )
+			} )
+		}
+		return arguments.httpRequest
+	}
+
+}

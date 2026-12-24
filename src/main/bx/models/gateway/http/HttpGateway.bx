@@ -37,6 +37,7 @@
  *
  * @since 4.0.0
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.gateway.BaseGateway;
 import bxModules.bxai.models.gateway.IGateway;
 import bxModules.bxai.models.gateway.contracts.GatewayContext;
@@ -377,6 +378,11 @@ class extends="BaseGateway" {
 			method = "post"
 			result = "callbackResult"
 			charset = "utf-8"
+			retry         = HttpRetry::retries()
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
 			bx:httpParam type="body" value=jsonSerialize( arguments.body );

@@ -35,10 +35,6 @@ class extends="AiBaseRequest" {
 	 * Images judged with the state: URLs or data URIs
 	 */
 	property name="images" type="array";
-	/**
-	 * Times a 429 or 503 is retried. -1 uses the settings.
-	 */
-	property name="retries" type="numeric" default=-1;
 
 	/**
 	 * Create a decision request
@@ -65,7 +61,6 @@ class extends="AiBaseRequest" {
 		variables.state                = arguments.state
 		variables.questions            = normalizeQuestions( arguments.questions )
 		variables.images               = arguments.images
-		variables.retries              = arguments.options.retries ?: -1
 		variables.params               = duplicate( arguments.params )
 		variables.provider             = arguments.options.provider ?: ""
 		variables.apiKey               = arguments.options.apiKey ?: ""

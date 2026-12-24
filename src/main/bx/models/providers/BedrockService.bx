@@ -57,6 +57,7 @@
  * @see https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModel.html
  * @see https://docs.aws.amazon.com/sdkref/latest/guide/standardized-credentials.html
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.util.AwsSignatureV4;
 import bxModules.bxai.models.util.SchemaBuilder;
 import bxModules.bxai.models.middleware.AiMiddlewareResult;
@@ -2455,7 +2456,7 @@ class extends = "BaseService" implements="IAiChatService, IAiEmbeddingsService" 
 		var extraHeaders = buildProviderOptionHeaders( arguments.aiRequest.getProviderOptions() );
 
 		// Make the HTTP request using fluent API
-		var httpService = http( url = endpoint )
+		var httpService = HttpRetry::apply( http( url = endpoint ), "POST", retriesFor() )
 			.method( "POST" )
 			.charset( "UTF-8" )
 			.timeout( arguments.aiRequest.getTimeout() )
@@ -2731,7 +2732,7 @@ class extends = "BaseService" implements="IAiChatService, IAiEmbeddingsService" 
 		var extraHeaders = buildProviderOptionHeaders( arguments.aiRequest.getProviderOptions() );
 
 		// Build HTTP request - use synchronous request and process binary response
-		var httpService = http( url = endpoint )
+		var httpService = HttpRetry::apply( http( url = endpoint ), "POST", retriesFor() )
 			.method( "POST" )
 			.charset( "UTF-8" )
 			.timeout( arguments.aiRequest.getTimeout() )
@@ -3562,7 +3563,7 @@ class extends = "BaseService" implements="IAiChatService, IAiEmbeddingsService" 
 		// config, or AWS_BEARER_TOKEN_BEDROCK) uses bearer auth and skips SigV4 entirely.
 		var extraHeaders = buildProviderOptionHeaders( arguments.embeddingRequest.getProviderOptions() );
 
-		var httpService = http( url = endpoint )
+		var httpService = HttpRetry::apply( http( url = endpoint ), "POST", retriesFor() )
 			.method( "POST" )
 			.charset( "UTF-8" )
 			.timeout( arguments.embeddingRequest.getTimeout() )
