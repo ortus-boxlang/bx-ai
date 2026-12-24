@@ -302,7 +302,8 @@ public class AiDecisionTest extends BaseIntegrationTest {
 			     try { primary.fallback( "typesafe" ).run( "endpoint-test" ) } catch( any e ){}
 			     try { primary.fallback( [] ).consensus( [ "typesafe" ] ).run( "endpoint-test" ) } catch( any e ){}
 			     boxUnregisterInterceptor( listener, "beforeAIDecide" )
-			     leaks = seen.filter( entry => entry.startsWith( "TypeSafe" ) && entry != "TypeSafe||" ).len()
+			     // TypeSafe may well have its own <PROVIDER>_API_KEY: only foreign keys and endpoints are leaks
+			     leaks = seen.filter( entry => entry.startsWith( "TypeSafe" ) && ( entry contains "secret" || entry contains "global-key" || entry contains "127.0.0.1" ) ).len()
 			     calls = seen.len()
 			     """ );
 		} finally {
