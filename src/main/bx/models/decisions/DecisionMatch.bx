@@ -1,0 +1,113 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * A small fluent matcher over one answer. Branches are checked in the order written and only the
+ * first one that applies runs, so write thresholds from high to low.
+ *
+ * @since 3.9.0
+ */
+class {
+
+	/**
+	 * The AiDecisionResponse being matched
+	 */
+	property name="response";
+
+	/**
+	 * The question to match on
+	 */
+	property name="name" type="string";
+
+	/**
+	 * Whether an action has already run
+	 */
+	property name="matched" type="boolean" default=false;
+
+	/**
+	 * The value returned by the action that ran, or an empty string when none ran or it returned nothing
+	 */
+	property name="value" default="";
+
+	/**
+	 * Create a matcher over one answer
+	 *
+	 * @param response The AiDecisionResponse
+	 * @param name     The question to match on
+	 */
+	function init( required any response, required string name ){
+		variables.response = arguments.response
+		variables.name     = arguments.name
+		variables.matched  = false
+		variables.value    = ""
+		return this
+	}
+
+	/**
+	 * Run the action when the probability of a boolean (or of the chosen option) is at least the threshold
+	 *
+	 * @param threshold From 0 to 1
+	 * @param action    Receives the response
+	 *
+	 * @return This matcher, for chaining
+	 */
+	function above( required numeric threshold, required function action ){
+		if( !variables.matched && variables.response.getProbability( variables.name ) >= arguments.threshold ){
+			run( arguments.action )
+		}
+		return this
+	}
+
+	/**
+	 * Run the action when the chosen option is the given one
+	 *
+	 * @param choice The option to match
+	 * @param action Receives the response
+	 *
+	 * @return This matcher, for chaining
+	 */
+	function whenIs( required string choice, required function action ){
+		if( !variables.matched && variables.response.getChoice( variables.name ) == arguments.choice ){
+			run( arguments.action )
+		}
+		return this
+	}
+
+	/**
+	 * Run the action if nothing matched, and end the match
+	 *
+	 * @param action Receives the response
+	 *
+	 * @return The value of whichever action ran
+	 */
+	any function otherwise( required function action ){
+		if( !variables.matched ){
+			run( arguments.action )
+		}
+		return variables.value
+	}
+
+	/**
+	 * Run a matching action and keep what it returns
+	 *
+	 * @param action Receives the response
+	 */
+	private void function run( required function action ){
+		variables.matched = true
+		var outcome       = arguments.action( variables.response )
+		if( !isNull( outcome ) ){
+			variables.value = outcome
+		}
+	}
+
+}

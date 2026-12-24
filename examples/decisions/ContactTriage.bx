@@ -1,0 +1,18 @@
+/**
+ * A reusable set of questions about a contact form message
+ */
+class extends="bxModules.bxai.models.decisions.AiDecisionSet" {
+
+	/**
+	 * Declare the questions
+	 */
+	function configure(){
+		yesNo( "isSpam", "Is this contact form message spam?" )
+		choice( "intent", "What does the sender want?", {
+			sales   : "Pricing, licenses or a quote",
+			support : "Help with a product",
+			other   : "Anything else"
+		} )
+	}
+
+}

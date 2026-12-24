@@ -1,0 +1,47 @@
+/**
+ * Decisions: guard an agent (3.9.0)
+ *
+ * DecisionGuardMiddleware scores every tool call and suspends the risky ones for a human.
+ * The agent's model is scripted with the mock provider so this runs offline.
+ */
+import bxModules.bxai.models.middleware.security.DecisionGuardMiddleware;
+import bxModules.bxai.models.runnables.AiModel;
+
+provider = server.system.environment.DECISION_PROVIDER ?: "mock"
+
+guard = new DecisionGuardMiddleware()
+	.using( provider, { providerOptions : { mockAnswers : { risk : 0.7 } } } )
+	.checkTools( "Is this tool call destructive or hard to undo?" )
+	.reviewAbove( 0.5 )
+	.rejectAbove( 0.95 )
+
+scripted = aiService( "mock" )
+scripted.setResponses( [
+	{ toolCalls : [ { name : "dropTable", arguments : {} } ] },
+	"The table was dropped."
+] )
+
+agent = aiAgent(
+	model        : new AiModel( service: scripted ),
+	tools        : [ aiTool( "dropTable", "Drops a database table", () => "dropped" ) ],
+	checkpointer : aiMemory( "cache" ),
+	middleware   : guard
+)
+
+first = agent.run( "Drop the old table", {}, { threadId : "decision-guard-example" } )
+println( "Suspended for a human: #first.isSuspended()#" )
+
+// A person decided
+println( agent.resume( "approve", "decision-guard-example" ) )
+
+for ( entry in guard.getAuditTrail() ) {
+	println( "#entry.stage# #entry.toolName#: #entry.action# (#entry.probability#)" )
+}
+
+// shadow() records what would happen without blocking: use it to tune thresholds first
+shadowed = new DecisionGuardMiddleware()
+	.using( provider, { providerOptions : { mockAnswers : { risk : 0.99 } } } )
+	.checkTools( "Is this destructive?" )
+	.shadow()
+shadowed.beforeToolCall( { toolName : "dropTable", toolArgs : {} } )
+println( "Shadow mode would have: #shadowed.getAuditTrail().first().action#" )

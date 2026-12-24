@@ -30,6 +30,7 @@
  * - embeddingsURL : The embeddings endpoint URL
  * - params        : Default request parameters
  */
+import bxModules.bxai.models.decisions.DecisionProtocol;
 import bxModules.bxai.models.util.SchemaBuilder;
 import bxModules.bxai.models.security.PromptSecurity;
 import bxModules.bxai.models.transformers.JSONExtractorTransformer;
@@ -141,6 +142,9 @@ abstract class implements="IAiService" {
 		}
 		if ( isInstanceOf( this, "IAiEmbeddingsService" ) ) {
 			caps.append( "embeddings" )
+		}
+		if ( isInstanceOf( this, "IAiDecisionService" ) ) {
+			caps.append( "decision" )
 		}
 		if ( isInstanceOf( this, "IAudioService" ) ) {
 			caps.append( "transcribe" )
@@ -908,6 +912,237 @@ abstract class implements="IAiService" {
 		BoxAnnounce( "onAIEmbedResponse", iData );
 
 		return iData.response;
+	}
+
+	/**
+	 * Run a decision against a System One compatible endpoint
+	 *
+	 * @decisionRequest The decision request
+	 * @decisionUrl The endpoint
+	 * @defaultModel The model when the request names none
+	 * @bodyModel The model name to send in the body when it differs from the model name
+	 *
+	 * @return An AiDecisionResponse
+	 */
+	private any function decideSystemOne(
+		required AiDecisionRequest decisionRequest,
+		required string decisionUrl,
+		required string defaultModel,
+		string bodyModel = ""
+	){
+		prepareDecision( arguments.decisionRequest, arguments.defaultModel )
+
+		var dataPacket = DecisionProtocol::toSystemOne( arguments.decisionRequest )
+		if( len( arguments.bodyModel ) ){
+			dataPacket.model = arguments.bodyModel
+		}
+		dataPacket.append( arguments.decisionRequest.getParams().filter( ( key, value ) => key != "model" ), false )
+		if( !arguments.decisionRequest.getImages().isEmpty() ){
+			addDecisionImages( arguments.decisionRequest, dataPacket )
+		}
+		dataPacket = preRequest( arguments.decisionRequest, dataPacket, "decision" )
+
+		var response = sendDecisionRequest( arguments.decisionRequest, dataPacket, arguments.decisionUrl )
+		// Cloudflare's REST API wraps the payload in { result, success }
+		var payload  = response.keyExists( "answers" ) ? response : ( response.result ?: {} )
+
+		if( !payload.keyExists( "answers" ) ){
+			throw( type: "AiDecisionError", message: "Provider [#getName()#] returned no answers: #jsonSerialize( response )#" )
+		}
+
+		return buildDecisionResponse(
+			arguments.decisionRequest,
+			DecisionProtocol::fromSystemOne( payload.answers ),
+			payload.model ?: arguments.decisionRequest.getModel(),
+			payload.usage ?: {},
+			response
+		)
+	}
+
+	/**
+	 * Add the request's images to a System One body. Providers that accept images override this.
+	 *
+	 * @param decisionRequest The request with the images
+	 * @param dataPacket      The body, changed in place
+	 *
+	 * @throws UnsupportedCapability by default
+	 */
+	private void function addDecisionImages( required AiDecisionRequest decisionRequest, required struct dataPacket ){
+		throw( type: "UnsupportedCapability", message: "Unsupported capability: provider [#getName()#] does not support images in decisions." )
+	}
+
+	/**
+	 * Apply the service key, headers and model to a decision request. The params of the service and
+	 * of the provider settings are chat params, so only the params of the call are sent.
+	 *
+	 * @param decisionRequest The request, changed in place
+	 * @param defaultModel    The model to use when the request names none
+	 */
+	private void function prepareDecision( required AiDecisionRequest decisionRequest, required string defaultModel ){
+		var requestedModel = arguments.decisionRequest.getParams().model ?: ""
+		arguments.decisionRequest
+			.setApiKeyIfEmpty( getAPIKey() )
+			.mergeServiceHeaders( variables.headers )
+			.setModelIfEmpty( len( requestedModel ) ? requestedModel : arguments.defaultModel )
+	}
+
+	/**
+	 * Announce the token usage and build the response
+	 *
+	 * @param decisionRequest The request that was answered
+	 * @param answers         Provider neutral answers
+	 * @param model           The model that answered
+	 * @param usage           The token usage the provider reported
+	 * @param raw             The provider response
+	 *
+	 * @return An AiDecisionResponse
+	 */
+	private any function buildDecisionResponse(
+		required AiDecisionRequest decisionRequest,
+		required struct answers,
+		required string model,
+		required struct usage,
+		required any raw
+	){
+		var promptTokens     = arguments.usage.input_tokens ?: arguments.usage.prompt_tokens ?: 0
+		var completionTokens = arguments.usage.output_tokens ?: arguments.usage.completion_tokens ?: 0
+
+		BoxAnnounce( "onAITokenCount", {
+			"provider"         : this,
+			"operation"        : "decision",
+			"model"            : arguments.model,
+			"promptTokens"     : promptTokens,
+			"completionTokens" : completionTokens,
+			"totalTokens"      : promptTokens + completionTokens,
+			"aiRequest"        : arguments.decisionRequest,
+			"usage"            : arguments.usage,
+			"tenantId"         : arguments.decisionRequest.getTenantId(),
+			"usageMetadata"    : arguments.decisionRequest.getUsageMetadata(),
+			"providerOptions"  : arguments.decisionRequest.getProviderOptions(),
+			"timestamp"        : now()
+		} )
+
+		return new bxModules.bxai.models.responses.AiDecisionResponse(
+			answers  = arguments.answers,
+			model    = arguments.model,
+			provider = getProviderId(),
+			usage    = arguments.usage,
+			raw      = arguments.raw
+		)
+	}
+
+	/**
+	 * The retries of a decision request: the call's, else the provider's settings, else the decision
+	 * settings, else 3
+	 *
+	 * @param decisionRequest The request
+	 *
+	 * @return 0 or more
+	 */
+	private numeric function decisionRetries( required AiDecisionRequest decisionRequest ){
+		var retries = arguments.decisionRequest.getRetries()
+		if( retries < 0 ){
+			// getProviderSettings() keeps only params and options, so read the raw entry
+			var providers = static.MODULE_SETTINGS.providers ?: {}
+			retries       = ( providers[ variables.providerSlug ] ?: providers[ variables.name ] ?: {} ).decisions?.retries
+				?: static.MODULE_SETTINGS.decisions?.retries
+				?: 3
+		}
+		return max( 0, int( val( retries ) ) )
+	}
+
+	/**
+	 * The HTTP transport of decisions
+	 *
+	 * @param decisionRequest The request, for its key, headers, timeout and logging
+	 * @param dataPacket      The body to post
+	 * @param decisionUrl     The endpoint
+	 *
+	 * @return The decoded response body
+	 *
+	 * @throws AiDecisionError when the provider does not answer with a 2xx status
+	 */
+	private struct function sendDecisionRequest(
+		required AiDecisionRequest decisionRequest,
+		required struct dataPacket,
+		required string decisionUrl
+	){
+		BoxAnnounce( "onAIDecisionRequest", {
+			"dataPacket"      : arguments.dataPacket,
+			"decisionRequest" : arguments.decisionRequest,
+			"provider"        : this
+		} )
+
+		if( arguments.decisionRequest.getLogRequest() ){
+			writeLog( text: "Decision request to #arguments.decisionUrl#: #jsonSerialize( arguments.dataPacket )#", type: "info", log: "ai" )
+		}
+		if( arguments.decisionRequest.getLogRequestToConsole() ){
+			println( jsonSerialize( arguments.dataPacket ) )
+		}
+
+		// BoxLang 1.20+ retries these. Older runtimes ignore the retry attributes and send once.
+		bx:http
+			url           = arguments.decisionUrl
+			method        = "post"
+			result        = "decisionResult"
+			charset       = "utf-8"
+			timeout       = arguments.decisionRequest.getTimeout()
+			retry         = decisionRetries( arguments.decisionRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = 30
+			retryOn       = "429,503"
+		{
+			bx:httpParam type="header" name="content-type" value="application/json";
+			if( arguments.decisionRequest.getSendAuthHeader() ){
+				bx:httpParam type="header" name="Authorization" value="Bearer #arguments.decisionRequest.getApiKey()#";
+			}
+			for( var thisHeader in arguments.decisionRequest.getHeaders() ){
+				bx:httpParam type="header" name="#thisHeader#" value="#arguments.decisionRequest.getHeaders()[ thisHeader ]#";
+			}
+			bx:httpParam type="body" value=jsonSerialize( arguments.dataPacket );
+		}
+
+		if( arguments.decisionRequest.getLogResponse() ){
+			writeLog( text: "Decision response: #decisionResult.filecontent#", type: "info", log: "ai" )
+		}
+		if( arguments.decisionRequest.getLogResponseToConsole() ){
+			println( decisionResult.filecontent )
+		}
+
+		var status = val( decisionResult.statusCode )
+		if( status == 429 ){
+			BoxAnnounce( "onAIRateLimitHit", {
+				"provider"   : this,
+				"operation"  : "decision",
+				"statusCode" : status,
+				"errorData"  : { "message" : decisionResult.filecontent },
+				"retryAfter" : firstHeaderValue( decisionResult.responseheader[ "retry-after" ] ?: "" )
+			} )
+		}
+
+		if( status < 200 || status >= 300 || !isJSON( decisionResult.filecontent ) ){
+			BoxAnnounce( "onAIError", {
+				"errorMessage" : decisionResult.filecontent,
+				"provider"     : this,
+				"operation"    : "decision",
+				"aiRequest"    : arguments.decisionRequest,
+				"canRetry"     : status == 429 || status >= 500
+			} )
+			throw(
+				type    : "AiDecisionError",
+				message : "Decision request to [#getName()#] failed with status [#decisionResult.statusCode#]: #decisionResult.filecontent#"
+			)
+		}
+
+		var response = jsonDeserialize( decisionResult.filecontent )
+		BoxAnnounce( "onAIDecisionResponse", {
+			"decisionRequest" : arguments.decisionRequest,
+			"response"        : response,
+			"rawResponse"     : decisionResult,
+			"provider"        : this
+		} )
+		return response
 	}
 
 	/**

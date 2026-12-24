@@ -1,0 +1,87 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * TypeSafe AI, the makers of the Jev decision models.
+ * https://docs.typesafe.ai/api/system-one.md
+ *
+ * @since 3.9.0
+ */
+import bxModules.bxai.models.decisions.DecisionProtocol;
+import bxModules.bxai.models.providers.capabilities.IAiDecisionService;
+
+class extends="BaseService" implements="IAiDecisionService" {
+
+	static {
+		CAPABILITIES = [ "decision" ]
+	}
+
+	/**
+	 * Create the TypeSafe provider
+	 */
+	function init(){
+		variables.name = "TypeSafe"
+	}
+
+	/**
+	 * The capabilities of this provider
+	 *
+	 * @return An array of capability names
+	 */
+	@override
+	public array function getDeclaredCapabilities() {
+		return static.CAPABILITIES
+	}
+
+	/**
+	 * Answer typed questions with a TypeSafe decision model
+	 *
+	 * @param decisionRequest The request to send
+	 *
+	 * @return An AiDecisionResponse
+	 */
+	public any function decide( required AiDecisionRequest decisionRequest ){
+		return decideSystemOne(
+			arguments.decisionRequest,
+			variables.options.decisionURL ?: "https://api.typesafe.ai/v1/systemone",
+			"jev-latest"
+		)
+	}
+
+	/**
+	 * TypeSafe images are in BETA: they are sent as assets the state points to, behind the
+	 * TypeSafe-Danger-Zone-Images header. PNG and JPEG only.
+	 *
+	 * @param decisionRequest The request with the images
+	 * @param dataPacket      The body, changed in place
+	 *
+	 * @throws InvalidArgument when an image is not a PNG or JPEG data URI
+	 */
+	private void function addDecisionImages( required AiDecisionRequest decisionRequest, required struct dataPacket ){
+		var assets = {}
+		var ids    = []
+		for( var image in arguments.decisionRequest.getImages() ){
+			var parsed = DecisionProtocol::parseImageData( image )
+			if( parsed.type == "webp" ){
+				throw( type: "InvalidArgument", message: "TypeSafe accepts PNG and JPEG images, not WebP." )
+			}
+			var id       = "image-#ids.len() + 1#"
+			assets[ id ] = { "type" : "image", "format" : parsed.type == "jpeg" ? "jpg" : "png", "data_base64" : parsed.data }
+			ids.append( id )
+		}
+		arguments.dataPacket[ "assets" ] = assets
+		arguments.dataPacket.state       = { "content" : arguments.dataPacket.state, "images" : ids }
+		arguments.decisionRequest.getHeaders()[ "TypeSafe-Danger-Zone-Images" ] = "true"
+	}
+
+}

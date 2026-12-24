@@ -1,0 +1,947 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * A fluent, reusable and pipeable decision. Build it once, run it against any content:
+ *
+ * aiDecide().provider( "novita" ).yesNo( "isSpam", "Is this spam?" ).run( message )
+ *
+ * @since 3.9.0
+ */
+import bxModules.bxai.models.runnables.AiBaseRunnable;
+import bxModules.bxai.models.runnables.AiRunnableSequence;
+import bxModules.bxai.models.requests.AiDecisionRequest;
+import bxModules.bxai.models.responses.AiDecisionResponse;
+import bxModules.bxai.models.util.ProfileResolver;
+
+class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
+
+	/**
+	 * The questions to answer: { name : { type, instructions, criteria } }
+	 */
+	property name="questions" type="struct";
+	/**
+	 * Providers to try, in order, when the first one fails
+	 */
+	property name="fallbackProviders" type="array";
+	/**
+	 * Providers to ask together. When set, fallbackProviders is not used.
+	 */
+	property name="consensusProviders" type="array";
+	/**
+	 * Images judged with the input: URLs or data URIs
+	 */
+	property name="images" type="array";
+	/**
+	 * Minutes to cache identical decisions. 0 disables the cache.
+	 */
+	property name="cacheMinutes" type="numeric" default=0;
+	/**
+	 * Items filter(), rank() and selectTools() judge at once. 0 uses the settings.
+	 */
+	property name="maxConcurrency" type="numeric" default=0;
+
+	static {
+		MODULE_SETTINGS = getModuleInfo( "bxai" ).settings
+		DEFAULT_CONCURRENCY = 10
+		DEFAULT_LEVELS  = [ "not at all", "slightly", "moderately", "very", "extremely" ]
+		MAX_CHOICES     = 255
+		// Options that belong to one provider's account: they never follow a change of provider
+		PROVIDER_KEYS   = [ "apiKey", "decisionURL", "baseURL", "headers", "accountId" ]
+	}
+
+	/**
+	 * Create an empty decision and let configure() declare its questions
+	 */
+	function init(){
+		variables.name               = ""
+		variables.defaultParams      = {}
+		variables.defaultOptions     = {}
+		variables.questions          = {}
+		variables.fallbackProviders  = []
+		variables.consensusProviders = []
+		variables.images             = []
+		variables.cacheMinutes       = 0
+		variables.maxConcurrency     = 0
+		configure()
+		return this
+	}
+
+	/**
+	 * Override in subclasses (see AiDecisionSet) to declare questions
+	 */
+	function configure(){
+	}
+
+	// ==================== Fluent configuration ====================
+
+	/**
+	 * Choose the provider that answers
+	 *
+	 * @param name    The provider name, for example "novita"
+	 * @param options Request options for this provider, merged over the current ones
+	 *
+	 * @return This decision, for chaining
+	 */
+	function provider( required string name, struct options = {} ){
+		if( len( variables.defaultOptions.provider ?: "" ) && variables.defaultOptions.provider != arguments.name ){
+			variables.defaultOptions = withoutProviderKeys( variables.defaultOptions )
+		}
+		variables.defaultOptions.append( arguments.options, true )
+		variables.defaultOptions.provider = arguments.name
+		return this
+	}
+
+	/**
+	 * Choose the model
+	 *
+	 * @param name The model id of the provider
+	 *
+	 * @return This decision, for chaining
+	 */
+	function model( required string name ){
+		variables.defaultParams.model = arguments.name
+		return this
+	}
+
+	/**
+	 * Providers to try, in order, when the first one fails
+	 *
+	 * @param providers An array of provider names, or a comma separated list
+	 *
+	 * @return This decision, for chaining
+	 */
+	function fallback( required any providers ){
+		variables.fallbackProviders = isArray( arguments.providers ) ? arguments.providers : listToArray( arguments.providers )
+		return this
+	}
+
+	/**
+	 * Ask several providers and combine their probabilities
+	 *
+	 * @param providers The provider names
+	 *
+	 * @return This decision, for chaining
+	 */
+	function consensus( required array providers ){
+		variables.consensusProviders = arguments.providers
+		return this
+	}
+
+	/**
+	 * Set the HTTP timeout
+	 *
+	 * @param seconds The timeout in seconds
+	 *
+	 * @return This decision, for chaining
+	 */
+	function timeout( required numeric seconds ){
+		variables.defaultOptions.timeout = arguments.seconds
+		return this
+	}
+
+	/**
+	 * Cache identical decisions
+	 *
+	 * @param minutes How long to keep an answer. 0 disables the cache.
+	 *
+	 * @return This decision, for chaining
+	 */
+	function cacheFor( required numeric minutes ){
+		variables.cacheMinutes = arguments.minutes
+		return this
+	}
+
+	/**
+	 * How many items filter(), rank() and selectTools() judge at once, to stay under the provider's
+	 * rate limit. The default is 10. It applies to each call, and with consensus() each item is one
+	 * request per provider.
+	 *
+	 * @param limit At least 1
+	 *
+	 * @return This decision, for chaining
+	 *
+	 * @throws InvalidArgument when the limit is below 1
+	 */
+	function concurrency( required numeric limit ){
+		if( arguments.limit < 1 ){
+			throw( type: "InvalidArgument", message: "concurrency() needs a limit of at least 1." )
+		}
+		variables.maxConcurrency = int( arguments.limit )
+		return this
+	}
+
+	/**
+	 * How many times a rate limited (429) or unavailable (503) request is sent again. The default is 3.
+	 * Needs BoxLang 1.20 or later: older runtimes send each request once.
+	 *
+	 * @param times 0 turns retries off
+	 *
+	 * @return This decision, for chaining
+	 *
+	 * @throws InvalidArgument when negative
+	 */
+	function retries( required numeric times ){
+		if( arguments.times < 0 ){
+			throw( type: "InvalidArgument", message: "retries() cannot be negative." )
+		}
+		variables.defaultOptions.retries = int( arguments.times )
+		return this
+	}
+
+	/**
+	 * Judge an image too. A data URI works with every provider that supports images; a URL only
+	 * works where the provider fetches it (OpenAI, some OpenRouter models).
+	 *
+	 * @param source A URL or a data URI
+	 *
+	 * @return A copy of this decision with the image, so a reused decision never collects images
+	 */
+	function image( required string source ){
+		var withImage = copy()
+		withImage.addImage( arguments.source )
+		return withImage
+	}
+
+	/**
+	 * Add an image to this decision itself, for configure() of a decision set
+	 *
+	 * @param source A URL or a data URI
+	 *
+	 * @return This decision, for chaining
+	 */
+	function addImage( required string source ){
+		variables.images.append( arguments.source )
+		return this
+	}
+
+	/**
+	 * A copy that can be changed without changing this decision
+	 *
+	 * @return The copy
+	 */
+	function copy(){
+		return duplicate( this )
+	}
+
+	/**
+	 * Merge the options of a run over the ones of this decision. A run that names another provider
+	 * does not get this decision's key or endpoint.
+	 *
+	 * @param options Request options for this run
+	 *
+	 * @return The merged options
+	 */
+	public struct function getMergedOptions( struct options = {} ){
+		var own = duplicate( variables.defaultOptions )
+		if( len( arguments.options.provider ?: "" ) && len( own.provider ?: "" ) && arguments.options.provider != own.provider ){
+			own = withoutProviderKeys( own )
+		}
+		own.append( arguments.options, true )
+		return own
+	}
+
+	// ==================== Questions ====================
+
+	/**
+	 * Add a question of any type
+	 *
+	 * @param name     The name the answer is read by
+	 * @param question The question: { type, instructions, criteria }
+	 *
+	 * @return This decision, for chaining
+	 */
+	function ask( required string name, required struct question ){
+		variables.questions[ arguments.name ] = arguments.question
+		return this
+	}
+
+	/**
+	 * Add a boolean question
+	 *
+	 * @param name         The name the answer is read by
+	 * @param instructions The question to answer
+	 * @param criteria     Optional meaning of each side: { "true" : "...", "false" : "..." }
+	 *
+	 * @return This decision, for chaining
+	 */
+	function yesNo( required string name, required string instructions, struct criteria ){
+		var question = { "type" : "boolean", "instructions" : arguments.instructions }
+		if( !isNull( arguments.criteria ) ){
+			question[ "criteria" ] = arguments.criteria
+		}
+		return ask( arguments.name, question )
+	}
+
+	/**
+	 * Add a question that picks one option
+	 *
+	 * @param name         The name the answer is read by
+	 * @param instructions The question to answer
+	 * @param options      A struct of { option : description } or an array of options
+	 *
+	 * @return This decision, for chaining
+	 */
+	function choice( required string name, required string instructions, required any options ){
+		return ask( arguments.name, { "type" : "choice", "instructions" : arguments.instructions, "criteria" : arguments.options } )
+	}
+
+	/**
+	 * Add a question that grades the input
+	 *
+	 * @param name         The name the answer is read by
+	 * @param instructions The question to answer
+	 * @param levels       The levels, lowest first. Defaults to five levels from "not at all" to "extremely".
+	 *
+	 * @return This decision, for chaining
+	 */
+	function score( required string name, required string instructions, array levels ){
+		return ask( arguments.name, {
+			"type"         : "score",
+			"instructions" : arguments.instructions,
+			"criteria"     : arguments.levels ?: static.DEFAULT_LEVELS
+		} )
+	}
+
+	// ==================== Execution ====================
+
+	/**
+	 * Answer the questions about the input
+	 *
+	 * @param input   The content to judge: text, data or a document
+	 * @param params  Model params for this run
+	 * @param options Request options for this run
+	 *
+	 * @return An AiDecisionResponse
+	 */
+	public any function run( any input = "", struct params = {}, struct options = {} ){
+		return decideWith( variables.questions, arguments.input, getMergedParams( arguments.params ), getMergedOptions( arguments.options ) )
+	}
+
+	/**
+	 * Runnable contract: decisions do not stream, so the whole response is sent as one chunk
+	 *
+	 * @param onChunk Called once with the response and { step : "decision" }
+	 * @param input   The content to judge
+	 * @param params  Model params for this run
+	 * @param options Request options for this run
+	 */
+	public void function stream(
+		required function onChunk,
+		any input = "",
+		struct params = {},
+		struct options = {}
+	){
+		arguments.onChunk( run( arguments.input, arguments.params, arguments.options ), { step : "decision" } )
+	}
+
+	/**
+	 * Chain this decision with another runnable. Unlike other runnables the options are not handed to
+	 * the sequence: they hold this provider's key and endpoint, which the next step must never get.
+	 *
+	 * @next The runnable that receives the response
+	 *
+	 * @return A new sequence
+	 */
+	public IAiRunnable function to( required IAiRunnable next ){
+		return new AiRunnableSequence( [ this, arguments.next ] )
+	}
+
+	// ==================== Collections ====================
+
+	/**
+	 * Keep the items for which the answer to the question is yes
+	 *
+	 * @param items     The items to judge
+	 * @param question  A yes/no question about one item
+	 * @param threshold The probability from which an answer counts as yes
+	 *
+	 * @return The kept items, in their original order
+	 */
+	array function filter( required array items, required string question, numeric threshold = 0.5 ){
+		var threshold_ = arguments.threshold
+		var answers    = decideEach( arguments.items, { "match" : { "type" : "boolean", "instructions" : arguments.question } } )
+		return arguments.items.filter( ( item, index ) => answers[ index ].isYes( "match", threshold_ ) )
+	}
+
+	/**
+	 * Sort the items from the highest score to the lowest
+	 *
+	 * @param items    The items to judge
+	 * @param question The question to score each item by
+	 * @param levels   The levels, lowest first. Defaults to five levels from "not at all" to "extremely".
+	 *
+	 * @return The items, best first
+	 */
+	array function rank( required array items, required string question, array levels ){
+		var answers = decideEach( arguments.items, { "rank" : {
+			"type"         : "score",
+			"instructions" : arguments.question,
+			"criteria"     : arguments.levels ?: static.DEFAULT_LEVELS
+		} } )
+		var scored = []
+		for( var i = 1; i <= arguments.items.len(); i++ ){
+			scored.append( { "index" : i, "score" : answers[ i ].getScore( "rank" ) } )
+		}
+		scored.sort( ( first, second ) => sgn( second.score - first.score ) )
+		var source = arguments.items
+		return scored.map( entry => source[ entry.index ] )
+	}
+
+	/**
+	 * Pick the best candidate for the input
+	 *
+	 * @param candidates Strings, agents, tools or structs with a name and an optional description
+	 * @param question   How to choose
+	 * @param input      The content to choose for. The question is judged alone when empty.
+	 *
+	 * @return The chosen candidate, as it was passed in
+	 *
+	 * @throws InvalidArgument when there are more than 255 candidates
+	 */
+	any function pick( required array candidates, required string question, any input = "" ){
+		if( arguments.candidates.isEmpty() ){
+			throw( type: "InvalidArgument", message: "pick() needs at least one candidate." )
+		}
+		if( arguments.candidates.len() < 2 ){
+			return arguments.candidates.first()
+		}
+		if( arguments.candidates.len() > static.MAX_CHOICES ){
+			throw( type: "InvalidArgument", message: "pick() takes at most #static.MAX_CHOICES# candidates." )
+		}
+		var choices = {}
+		var byName  = {}
+		for( var candidate in arguments.candidates ){
+			var described = describeCandidate( candidate )
+			// Names are case insensitive: two alike would silently become one choice
+			if( choices.keyExists( described.name ) ){
+				throw( type: "InvalidArgument", message: "pick() needs unique names: [#described.name#] appears twice." )
+			}
+			choices[ described.name ]   = described.description
+			byName[ described.name ]    = candidate
+		}
+		var result = decideWith(
+			{ "pick" : { "type" : "choice", "instructions" : arguments.question, "criteria" : choices } },
+			len( toStateValue( arguments.input ) ) ? arguments.input : arguments.question,
+			getMergedParams(),
+			getMergedOptions()
+		)
+		return byName[ result.getChoice( "pick" ) ]
+	}
+
+	/**
+	 * Keep only the tools that are relevant to the request
+	 *
+	 * @param input     The request
+	 * @param tools     The tools to choose from
+	 * @param threshold The probability from which a tool counts as relevant
+	 *
+	 * @return The relevant tools
+	 */
+	array function selectTools( required any input, required array tools, numeric threshold = 0.5 ){
+		var request_   = toStateValue( arguments.input )
+		var threshold_ = arguments.threshold
+		var states     = arguments.tools.map( tool => ( { "request" : request_, "tool" : describeCandidate( tool ) } ) )
+		var answers    = decideEach( states, { "relevant" : {
+			"type"         : "boolean",
+			"instructions" : "Is this tool needed to fulfil the request?"
+		} } )
+		return arguments.tools.filter( ( tool, index ) => answers[ index ].isYes( "relevant", threshold_ ) )
+	}
+
+	/**
+	 * Route the input to one of several runnables or closures
+	 *
+	 * @param question How to choose the branch
+	 * @param branches { name : runnable | closure | { description, run } }
+	 *
+	 * @return An AiDecisionBranch
+	 */
+	function branch( required string question, required struct branches ){
+		return new bxModules.bxai.models.decisions.AiDecisionBranch( this, arguments.question, arguments.branches )
+	}
+
+	/**
+	 * Measure the answers against labelled samples
+	 *
+	 * @param samples [ { input, expected : { questionName : value } } ]
+	 *
+	 * @return An AiDecisionEvals
+	 */
+	function evals( required array samples ){
+		return new bxModules.bxai.models.decisions.AiDecisionEvals( this, arguments.samples )
+	}
+
+	// ==================== Internals ====================
+
+	/**
+	 * Answer a set of questions with this decision's providers and settings
+	 *
+	 * @param questions The questions to answer
+	 * @param input     The content to judge
+	 * @param params    Model params
+	 * @param options   Request options
+	 *
+	 * @return An AiDecisionResponse
+	 *
+	 * @throws InvalidArgument when a question is not valid. Otherwise the error of the last provider tried.
+	 */
+	any function decideWith( required struct questions, required any input, required struct params, required struct options ){
+		if( variables.consensusProviders.len() ){
+			return decideByConsensus( arguments.questions, arguments.input, arguments.params, arguments.options )
+		}
+
+		var resolved = resolveDefaults( arguments.params, arguments.options )
+		var chain    = [ resolved.options.provider ].append( variables.fallbackProviders, true )
+		var failure  = ""
+
+		for( var i = 1; i <= chain.len(); i++ ){
+			var callParams  = duplicate( resolved.params )
+			var callOptions = duplicate( resolved.options )
+			if( i > 1 ){
+				callOptions = optionsForOtherProvider( callOptions, chain[ i ] )
+				callParams.delete( "model" )
+			}
+
+			// Invalid questions are a programming error and are never retried on another provider
+			var decisionRequest = new AiDecisionRequest( toStateValue( arguments.input ), arguments.questions, callParams, callOptions, variables.images )
+
+			try {
+				return decideOnce( decisionRequest, callOptions )
+			} catch( any e ){
+				failure = e
+				writeLog( text: "Decision with provider [#chain[ i ]#] failed: #e.message#", type: "warning", log: "ai" )
+			}
+		}
+
+		throw( object: failure )
+	}
+
+	/**
+	 * Build the options of a fallback or consensus provider. The key, endpoint and headers of the first
+	 * provider must never travel to another one, and neither must the global key.
+	 *
+	 * @param options      The options of the first provider
+	 * @param providerName The other provider
+	 *
+	 * @return A scrubbed copy of the options
+	 */
+	private struct function optionsForOtherProvider( required struct options, required string providerName ){
+		var result = withoutProviderKeys( arguments.options )
+		// An empty key makes aiService() use <PROVIDER>_API_KEY only
+		if( arguments.providerName != static.MODULE_SETTINGS.provider ){
+			result.apiKey = ""
+		}
+		result.provider = arguments.providerName
+		return result
+	}
+
+	/**
+	 * The options without the key and endpoint of a provider
+	 *
+	 * @param options Request options
+	 *
+	 * @return A scrubbed copy
+	 */
+	private struct function withoutProviderKeys( required struct options ){
+		var result = duplicate( arguments.options )
+		for( var key in static.PROVIDER_KEYS ){
+			result.delete( key )
+		}
+		return result
+	}
+
+	/**
+	 * The options of a decision that routes for someone else, such as branch(). Keys and endpoints
+	 * of the caller are for the step that follows, not for this decision, unless they name its provider.
+	 *
+	 * @param options Options of the caller
+	 *
+	 * @return The options to judge with
+	 */
+	function getClassifierOptions( required struct options ){
+		var callOptions = arguments.options
+		if( !len( callOptions.provider ?: "" ) || callOptions.provider != ( variables.defaultOptions.provider ?: "" ) ){
+			callOptions = withoutProviderKeys( callOptions )
+			callOptions.delete( "provider" )
+		}
+		return getMergedOptions( callOptions )
+	}
+
+	/**
+	 * Ask one provider, through the cache when caching is on
+	 *
+	 * @param decisionRequest The request to send
+	 * @param options         Request options, with the provider
+	 *
+	 * @return An AiDecisionResponse
+	 *
+	 * @throws UnsupportedCapability when the provider does not support decisions
+	 */
+	private any function decideOnce( required any decisionRequest, required struct options ){
+		var service = aiService( arguments.options.provider, arguments.options )
+		// Not isInstanceOf(): subclasses of OpenAIService inherit its interfaces but not the endpoint
+		if( !service.hasCapability( "decision" ) ){
+			throw(
+				type    : "UnsupportedCapability",
+				message : "Unsupported capability: provider [#service.getName()#] does not support decisions. Use a provider that implements IAiDecisionService."
+			)
+		}
+
+		var cacheKey = ""
+		if( variables.cacheMinutes > 0 ){
+			// Everything that can change the answer: the backend, the account, the tenant and the question
+			cacheKey = "bxai-decision-" & hash( jsonSerialize( [
+				arguments.options.provider,
+				service.getApiKey(),
+				arguments.options.decisionURL ?: "",
+				arguments.options.baseURL ?: "",
+				arguments.options.accountId ?: "",
+				arguments.options.headers ?: {},
+				arguments.options.tenantId ?: "",
+				arguments.options.providerOptions ?: {},
+				arguments.decisionRequest.getModel(),
+				arguments.decisionRequest.getState(),
+				arguments.decisionRequest.getQuestions(),
+				arguments.decisionRequest.getParams(),
+				arguments.decisionRequest.getImages()
+			] ), "SHA-256" )
+			var cached = cache().get( cacheKey )
+			if( cached.isPresent() ){
+				// A copy, so a caller that changes an answer does not change the cache
+				return duplicate( cached.get() )
+			}
+		}
+
+		BoxAnnounce( "beforeAIDecide", { "decisionRequest" : arguments.decisionRequest, "service" : service } )
+		var result = service.decide( arguments.decisionRequest )
+		BoxAnnounce( "afterAIDecide", { "decisionRequest" : arguments.decisionRequest, "service" : service, "result" : result } )
+
+		if( len( cacheKey ) ){
+			cache().set( cacheKey, duplicate( result ), createTimespan( 0, 0, variables.cacheMinutes, 0 ) )
+		}
+		return result
+	}
+
+	/**
+	 * Fill in what the caller did not say. The call wins, then options.profile, then the decisions
+	 * settings, then the default provider.
+	 *
+	 * @param params  Model params of the call
+	 * @param options Request options of the call
+	 *
+	 * @return { params, options } with the provider set
+	 */
+	private struct function resolveDefaults( required struct params, required struct options ){
+		var callParams  = duplicate( arguments.params )
+		var callOptions = duplicate( arguments.options )
+
+		if( len( callOptions.profile ?: "" ) ){
+			var profiled = ProfileResolver::apply( callOptions.profile, callParams, callOptions )
+			callParams   = profiled.params
+			callOptions  = profiled.options
+		}
+
+		var decisionSettings = static.MODULE_SETTINGS.decisions ?: {}
+		if( !len( callOptions.provider ?: "" ) ){
+			// The decision default model belongs to the default choice, not to a provider the caller named
+			if( !len( callParams.model ?: "" ) && len( decisionSettings.defaultModel ?: "" ) ){
+				callParams.model = decisionSettings.defaultModel
+			}
+			if( len( decisionSettings.defaultProvider ?: "" ) ){
+				callOptions.provider = decisionSettings.defaultProvider
+				if( !len( callOptions.apiKey ?: "" ) ){
+					if( len( decisionSettings.defaultApiKey ?: "" ) ){
+						callOptions.apiKey = decisionSettings.defaultApiKey
+					} else if( callOptions.provider != static.MODULE_SETTINGS.provider ){
+						callOptions.apiKey = ""
+					}
+				}
+			}
+		}
+
+		// The default profile gives its provider, key and options only, as in aiEmbed(): its params
+		// (model, temperature...) are chat params that a decision endpoint rejects
+		if( !len( callOptions.provider ?: "" ) ){
+			callOptions = ProfileResolver::applyFor( {}, callOptions ).options
+		}
+		if( !len( callOptions.provider ?: "" ) ){
+			callOptions.provider = static.MODULE_SETTINGS.provider
+		}
+		callOptions.delete( "profile" )
+		callOptions.delete( "profiles" )
+
+		return { "params" : callParams, "options" : callOptions }
+	}
+
+	/**
+	 * Ask every consensus provider and combine the ones that answer
+	 *
+	 * @param questions The questions to answer
+	 * @param input     The content to judge
+	 * @param params    Model params
+	 * @param options   Request options
+	 *
+	 * @return The combined AiDecisionResponse
+	 *
+	 * @throws The last provider error when none answers
+	 */
+	private any function decideByConsensus( required struct questions, required any input, required struct params, required struct options ){
+		var resolved  = resolveDefaults( arguments.params, arguments.options )
+		var responses = []
+		var missing   = []
+		var failure   = ""
+		for( var providerName in variables.consensusProviders ){
+			var callParams  = duplicate( resolved.params )
+			var callOptions = duplicate( resolved.options )
+			// The configured provider keeps its model, key and endpoint. The others get none of them.
+			if( providerName != resolved.options.provider ){
+				callOptions = optionsForOtherProvider( callOptions, providerName )
+				callParams.delete( "model" )
+			}
+			var decisionRequest = new AiDecisionRequest( toStateValue( arguments.input ), arguments.questions, callParams, callOptions, variables.images )
+			try {
+				responses.append( decideOnce( decisionRequest, callOptions ) )
+			} catch( any e ){
+				failure = e
+				missing.append( providerName )
+				writeLog( text: "Consensus provider [#providerName#] failed: #e.message#", type: "warning", log: "ai" )
+			}
+		}
+		if( responses.isEmpty() ){
+			throw( object: failure )
+		}
+		var result = combine( arguments.questions, responses )
+		// A member that refused one of the questions did not answer in full either
+		for( var response in responses ){
+			for( var questionName in arguments.questions ){
+				if( !response.isAnswered( questionName.toString() ) ){
+					missing.append( response.getProvider() )
+					break
+				}
+			}
+		}
+		result.setMissing( missing )
+		return result
+	}
+
+	/**
+	 * Average the answers of several responses, question by question
+	 *
+	 * @questions The questions asked
+	 * @responses The responses of the providers
+	 *
+	 * @return An AiDecisionResponse whose model and provider are "consensus"
+	 */
+	private any function combine( required struct questions, required array responses ){
+		var answers = {}
+		for( var questionName in arguments.questions ){
+			var given = []
+			for( var response in arguments.responses ){
+				if( response.isAnswered( questionName ) ){
+					given.append( response.getAnswer( questionName ) )
+				}
+			}
+			if( given.isEmpty() ){
+				answers[ questionName ] = { "type" : "refusal" }
+				continue
+			}
+			var answerType = given[ 1 ].type
+			if( answerType == "boolean" ){
+				answers[ questionName ] = { "type" : "boolean", "probability" : average( given.map( a => a.probability ) ) }
+				continue
+			}
+
+			var probabilities = {}
+			for( var answer in given ){
+				for( var option in answer.probabilities ){
+					probabilities[ option ] = ( probabilities[ option ] ?: 0 ) + answer.probabilities[ option ] / given.len()
+				}
+			}
+			var entry = { "type" : answerType, "probabilities" : probabilities, "confidence" : average( given.map( a => a.confidence ) ) }
+			if( answerType == "score" ){
+				entry[ "score" ] = average( given.map( a => a.score ) )
+			} else {
+				var best = ""
+				for( var option in probabilities ){
+					if( !len( best ) || probabilities[ option ] > probabilities[ best ] ){
+						best = option.toString()
+					}
+				}
+				entry[ "choice" ]     = best
+				entry[ "confidence" ] = probabilities[ best ]
+			}
+			answers[ questionName ] = entry
+		}
+		return new AiDecisionResponse( answers = answers, model = "consensus", provider = "consensus" )
+	}
+
+	/**
+	 * The mean of a list of numbers
+	 *
+	 * @param values The numbers, at least one
+	 *
+	 * @return The mean
+	 */
+	private numeric function average( required array values ){
+		return arguments.values.reduce( ( total, value ) => total + value, 0 ) / arguments.values.len()
+	}
+
+	/**
+	 * One decision per item, in parallel
+	 *
+	 * @param items     The content to judge, one decision each
+	 * @param questions The questions asked about every item
+	 *
+	 * @return The responses, in the order of the items
+	 */
+	private array function decideEach( required array items, required struct questions ){
+		if( arguments.items.isEmpty() ){
+			return []
+		}
+		var questions_ = arguments.questions
+		var params_    = getMergedParams()
+		var options_   = getMergedOptions()
+
+		// The first item is decided on this thread: it loads the request, response and provider
+		// classes before anything runs in parallel. Loading a class from several threads at once
+		// can leave it without some of its generated getters.
+		var answers = [ decideWith( questions_, arguments.items.first(), params_, options_ ) ]
+		var permits = createObject( "java", "java.util.concurrent.Semaphore" ).init( concurrencyLimit( params_, options_ ) )
+		var futures = []
+		for( var i = 2; i <= arguments.items.len(); i++ ){
+			futures.append( decideLater( questions_, arguments.items[ i ], params_, options_, permits ) )
+		}
+		for( var future in futures ){
+			try {
+				answers.append( future.get() )
+			} catch( any e ){
+				// The same error the first item throws, not the wrappers of the executor
+				throw( object: unwrapAsync( e ) )
+			}
+		}
+		return answers
+	}
+
+	/**
+	 * The error thrown inside an async task
+	 *
+	 * @param error What future.get() threw
+	 *
+	 * @return The cause of the ExecutionException, or the error itself
+	 */
+	private any function unwrapAsync( required any error ){
+		var cause = arguments.error
+		while( !isNull( cause.getCause() ) ){
+			var isWrapper = isInstanceOf( cause, "java.util.concurrent.ExecutionException" )
+			cause = cause.getCause()
+			if( isWrapper ){
+				return cause
+			}
+		}
+		return arguments.error
+	}
+
+	/**
+	 * Run one decision on the io-tasks executor, once a permit is free. It is a function of its own
+	 * so each closure holds its own item.
+	 *
+	 * @param questions The questions to answer
+	 * @param input     The content to judge
+	 * @param params    Model params
+	 * @param options   Request options
+	 * @param permits   The semaphore that limits the requests in flight
+	 *
+	 * @return A future of the AiDecisionResponse
+	 */
+	private any function decideLater(
+		required struct questions,
+		required any input,
+		required struct params,
+		required struct options,
+		required any permits
+	){
+		var questions_ = arguments.questions
+		var input_     = arguments.input
+		var params_    = arguments.params
+		var options_   = arguments.options
+		var permits_   = arguments.permits
+		return asyncRun( () => {
+			permits_.acquire()
+			try {
+				return decideWith( questions_, input_, params_, options_ )
+			} finally {
+				permits_.release()
+			}
+		}, "io-tasks" )
+	}
+
+	/**
+	 * The requests allowed in flight: concurrency(), else the provider's settings, else the decision
+	 * settings, else 10
+	 *
+	 * @param params  Model params
+	 * @param options Request options
+	 *
+	 * @return At least 1
+	 */
+	private numeric function concurrencyLimit( required struct params, required struct options ){
+		if( variables.maxConcurrency > 0 ){
+			return variables.maxConcurrency
+		}
+		var provider = resolveDefaults( arguments.params, arguments.options ).options.provider
+		var settings = static.MODULE_SETTINGS.providers ?: {}
+		var limit    = ( settings[ provider ] ?: {} ).decisions?.concurrency
+			?: static.MODULE_SETTINGS.decisions?.concurrency
+			?: static.DEFAULT_CONCURRENCY
+		return max( 1, int( val( limit ) ) )
+	}
+
+	/**
+	 * Text and data are judged as they are, documents by their content
+	 *
+	 * @param input The input of a run
+	 *
+	 * @return The value to send as the state
+	 */
+	private any function toStateValue( required any input ){
+		if( isObject( arguments.input ) && structKeyExists( arguments.input, "getContent" ) ){
+			return arguments.input.getContent()
+		}
+		return arguments.input
+	}
+
+	/**
+	 * Name and describe a candidate of pick() or selectTools()
+	 *
+	 * @param candidate A string, agent, tool or struct
+	 *
+	 * @return { name, description }, the description defaulting to the name
+	 */
+	private struct function describeCandidate( required any candidate ){
+		if( isSimpleValue( arguments.candidate ) ){
+			return { "name" : toString( arguments.candidate ), "description" : toString( arguments.candidate ) }
+		}
+		var candidateName = ""
+		var description   = ""
+		if( isObject( arguments.candidate ) ){
+			candidateName = structKeyExists( arguments.candidate, "getAgentName" ) ? arguments.candidate.getAgentName() : arguments.candidate.getName()
+			description   = structKeyExists( arguments.candidate, "getDescription" ) ? arguments.candidate.getDescription() : ""
+		} else {
+			candidateName = arguments.candidate.name
+			description   = arguments.candidate.description ?: ""
+		}
+		return { "name" : candidateName, "description" : len( description ) ? description : candidateName }
+	}
+
+}

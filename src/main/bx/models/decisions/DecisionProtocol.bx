@@ -1,0 +1,306 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * Translates the provider neutral questions and answers to and from the wire formats:
+ * - System One : TypeSafe, OpenRouter, Perplexity, Cloudflare Clef, Novita Jev
+ * - OpenAI     : the OpenAI Decisions API
+ * - AutoTrust  : Novita JEV-27B-VL, one question per call
+ *
+ * @since 3.9.0
+ */
+class {
+
+	// ==================== System One ====================
+
+	/**
+	 * Build a System One request body
+	 *
+	 * @param decisionRequest The provider neutral request
+	 *
+	 * @return { model, state, questions }, with boolean questions typed as noul
+	 */
+	static struct function toSystemOne( required any decisionRequest ){
+		var questions = {}
+		var neutral   = arguments.decisionRequest.getQuestions()
+		for( var questionName in neutral ){
+			var question = duplicate( neutral[ questionName ] )
+			if( question.type == "boolean" ){
+				question.type = "noul"
+			}
+			questions[ questionName ] = question
+		}
+		return {
+			"model"     : arguments.decisionRequest.getModel(),
+			"state"     : arguments.decisionRequest.getState(),
+			"questions" : questions
+		}
+	}
+
+	/**
+	 * Read System One answers
+	 *
+	 * @param answers The answers of the provider, by question name
+	 *
+	 * @return Provider neutral answers
+	 */
+	static struct function fromSystemOne( required struct answers ){
+		var result = {}
+		for( var questionName in arguments.answers ){
+			var answer = arguments.answers[ questionName ]
+			switch( answer.type ?: "" ){
+				case "noul" :
+				case "boolean" :
+					result[ questionName ] = { "type" : "boolean", "probability" : answer.noul ?: answer.probability }
+					break
+				case "choice" :
+					var probabilities      = answer.probabilities ?: {}
+					result[ questionName ] = {
+						"type"          : "choice",
+						"choice"        : answer.choice,
+						"confidence"    : answer.confidence ?: probabilities[ answer.choice ] ?: 0,
+						"probabilities" : probabilities
+					}
+					break
+				case "score" :
+					result[ questionName ] = {
+						"type"          : "score",
+						"score"         : answer.score,
+						"confidence"    : answer.confidence ?: 0,
+						"probabilities" : answer.probabilities ?: {}
+					}
+					break
+				default :
+					result[ questionName ] = { "type" : "refusal" }
+			}
+		}
+		return result
+	}
+
+	// ==================== OpenAI ====================
+
+	/**
+	 * Build an OpenAI Decisions request body
+	 *
+	 * @param decisionRequest The provider neutral request
+	 *
+	 * @return { model, input, questions }
+	 */
+	static struct function toOpenAI( required any decisionRequest ){
+		var questions = []
+		var neutral   = arguments.decisionRequest.getQuestions()
+		for( var questionName in neutral ){
+			var question = neutral[ questionName ]
+			var entry    = {
+				"type"         : question.type == "boolean" ? "predicate" : question.type,
+				"name"         : questionName.toString(),
+				"instructions" : question.instructions
+			}
+			if( question.type == "choice" ){
+				var choices = []
+				for( var option in question.criteria ){
+					choices.append( { "value" : option.toString(), "description" : toString( question.criteria[ option ] ) } )
+				}
+				entry[ "choices" ] = choices
+			} else if( question.type == "score" ){
+				entry[ "levels" ] = question.criteria.map( level => { "label" : toString( level ) } )
+			} else if( question.keyExists( "criteria" ) ){
+				entry.instructions &= char( 10 ) & "Criteria: " & jsonSerialize( question.criteria )
+			}
+			questions.append( entry )
+		}
+
+		var input = isSimpleValue( arguments.decisionRequest.getState() )
+			? toString( arguments.decisionRequest.getState() )
+			: jsonSerialize( arguments.decisionRequest.getState() )
+
+		if( !arguments.decisionRequest.getImages().isEmpty() ){
+			var parts = [ { "type" : "input_text", "text" : input } ]
+			for( var image in arguments.decisionRequest.getImages() ){
+				parts.append( { "type" : "input_image", "image_url" : image } )
+			}
+			input = [ { "role" : "user", "content" : parts } ]
+		}
+
+		return {
+			"model"     : arguments.decisionRequest.getModel(),
+			"input"     : input,
+			"questions" : questions
+		}
+	}
+
+	/**
+	 * Read OpenAI Decisions answers
+	 *
+	 * @param answers   The answers of OpenAI
+	 * @param questions The questions asked, used to name an answer that has no name
+	 *
+	 * @return Provider neutral answers
+	 */
+	static struct function fromOpenAI( required array answers, required struct questions ){
+		var names  = structKeyArray( arguments.questions )
+		var result = {}
+		var index  = 0
+		for( var answer in arguments.answers ){
+			index++
+			var questionName = answer.name ?: names[ index ]
+			switch( answer.type ){
+				case "predicate" :
+					result[ questionName ] = { "type" : "boolean", "probability" : answer.probability }
+					break
+				case "choice" :
+				case "score" :
+					var probabilities = {}
+					for( var item in answer.probabilities ?: [] ){
+						probabilities[ toString( item.value ) ] = item.probability
+					}
+					var entry = {
+						"type"          : answer.type,
+						"confidence"    : answer.confidence ?: 0,
+						"probabilities" : probabilities
+					}
+					entry[ answer.type ]   = answer[ answer.type ]
+					result[ questionName ] = entry
+					break
+				default :
+					result[ questionName ] = { "type" : "refusal" }
+			}
+		}
+		return result
+	}
+
+	// ==================== AutoTrust (Novita JEV-27B-VL) ====================
+
+	/**
+	 * Build an AutoTrust request body for one question
+	 *
+	 * @param decisionRequest The provider neutral request
+	 * @param question        The question to ask
+	 *
+	 * @return { model, kind, state, question, options }
+	 */
+	static struct function toAutoTrust( required any decisionRequest, required struct question ){
+		var instructions = arguments.question.instructions
+		var packet       = { "model" : arguments.decisionRequest.getModel() }
+		var state        = arguments.decisionRequest.getState()
+		state            = isSimpleValue( state ) ? toString( state ) : jsonSerialize( state )
+
+		if( !arguments.decisionRequest.getImages().isEmpty() ){
+			var parts = [ state ]
+			for( var image in arguments.decisionRequest.getImages() ){
+				parts.append( { "image" : image } )
+			}
+			state = parts
+		}
+
+		if( arguments.question.type == "boolean" ){
+			packet[ "kind" ] = "noul"
+			if( arguments.question.keyExists( "criteria" ) ){
+				instructions &= char( 10 ) & "Criteria: " & jsonSerialize( arguments.question.criteria )
+			}
+		} else {
+			// Score levels are sent as a choice so that any number of levels keeps its meaning
+			packet[ "kind" ]    = "choice"
+			var criteria        = arguments.question.criteria
+			packet[ "options" ] = arguments.question.type == "score"
+				? criteria.map( level => toString( level ) )
+				: structKeyArray( criteria ).map( option => toString( option ) )
+			if( arguments.question.type == "choice" ){
+				instructions &= char( 10 ) & "Options: " & jsonSerialize( criteria )
+			}
+		}
+
+		packet[ "state" ]    = state
+		packet[ "question" ] = instructions
+		return packet
+	}
+
+	/**
+	 * Read an AutoTrust answer
+	 *
+	 * @param answer   The answer of the provider
+	 * @param question The question it answers
+	 *
+	 * @return A provider neutral answer
+	 */
+	static struct function fromAutoTrust( required struct answer, required struct question ){
+		var options       = arguments.answer.options
+		var probabilities = arguments.answer.probabilities
+
+		if( arguments.question.type == "boolean" ){
+			return { "type" : "boolean", "probability" : probabilities[ 2 ] }
+		}
+
+		var byOption = {}
+		var expected = 0
+		for( var i = 1; i <= options.len(); i++ ){
+			var key = arguments.question.type == "score" ? toString( i - 1 ) : options[ i ]
+			byOption[ key ] = probabilities[ i ]
+			expected       += ( i - 1 ) * probabilities[ i ]
+		}
+
+		var chosen = arguments.answer.choice
+		var entry  = {
+			"type"          : arguments.question.type,
+			"confidence"    : probabilities[ arguments.answer.choice_index + 1 ],
+			"probabilities" : byOption
+		}
+		if( arguments.question.type == "score" ){
+			entry[ "score" ] = expected
+		} else {
+			entry[ "choice" ] = chosen
+		}
+		return entry
+	}
+
+	/**
+	 * Read an image data URI, for the providers that do not take URLs
+	 *
+	 * @param image The image as given to image()
+	 *
+	 * @return { type : "png|jpeg|webp", data : "base64" }
+	 *
+	 * @throws InvalidArgument when it is a URL or not a PNG, JPEG or WebP data URI
+	 */
+	static struct function parseImageData( required string image ){
+		var found = reFindNoCase( "^data:image/(png|jpe?g|webp);base64,", arguments.image, 1, true )
+		if( found.pos[ 1 ] != 1 ){
+			throw(
+				type    : "InvalidArgument",
+				message : "This provider needs images as a PNG, JPEG or WebP data URI (data:image/png;base64,...), not a URL or a file path."
+			)
+		}
+		var type = lcase( mid( arguments.image, found.pos[ 2 ], found.len[ 2 ] ) )
+		return {
+			"type" : type == "jpg" ? "jpeg" : type,
+			"data" : mid( arguments.image, found.len[ 1 ] + 1, len( arguments.image ) )
+		}
+	}
+
+	/**
+	 * Put images beside the state as image_url parts, as Perplexity and OpenRouter read them
+	 *
+	 * @param state  The state of the body
+	 * @param images The images
+	 *
+	 * @return The new state: the text first, then one part per image
+	 */
+	static array function toStateParts( required any state, required array images ){
+		var parts = [ isSimpleValue( arguments.state ) ? toString( arguments.state ) : jsonSerialize( arguments.state ) ]
+		for( var image in arguments.images ){
+			parts.append( { "type" : "image_url", "image_url" : { "url" : image } } )
+		}
+		return parts
+	}
+
+}

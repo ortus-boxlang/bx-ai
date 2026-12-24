@@ -1,0 +1,112 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * Novita AI decision models.
+ * - Jev (jev-1.14 by default, or jev-1.13) answers many questions per call
+ * - AutoTrust JEV-27B-VL (model autotrust/jev-27b-vl) answers one per call and reads images
+ *   https://docs.novita.ai/api-reference/model-apis-jev-27b-vl-decide
+ *
+ * @since 3.9.0
+ */
+import bxModules.bxai.models.providers.capabilities.IAiDecisionService;
+import bxModules.bxai.models.decisions.DecisionProtocol;
+
+class extends="BaseService" implements="IAiDecisionService" {
+
+	static {
+		CAPABILITIES  = [ "decision" ]
+		DEFAULT_MODEL = "jev-1.14"
+	}
+
+	/**
+	 * Create the Novita provider
+	 */
+	function init(){
+		variables.name = "Novita"
+	}
+
+	/**
+	 * The capabilities of this provider
+	 *
+	 * @return An array of capability names
+	 */
+	@override
+	public array function getDeclaredCapabilities() {
+		return static.CAPABILITIES
+	}
+
+	/**
+	 * Answer typed questions with a Novita decision model. autotrust/ models and requests with images
+	 * and no model use AutoTrust.
+	 *
+	 * @param decisionRequest The request to send
+	 *
+	 * @return An AiDecisionResponse
+	 */
+	public any function decide( required AiDecisionRequest decisionRequest ){
+		var model = arguments.decisionRequest.getModel()
+		if( !len( model ) ){
+			model = arguments.decisionRequest.getImages().isEmpty() ? static.DEFAULT_MODEL : "autotrust/jev-27b-vl"
+			arguments.decisionRequest.setModel( model )
+		}
+
+		if( model.findNoCase( "autotrust/" ) == 1 ){
+			return decideAutoTrust( arguments.decisionRequest )
+		}
+
+		return decideSystemOne(
+			arguments.decisionRequest,
+			variables.options.decisionURL ?: "https://api.novita.ai/v3/decisions",
+			static.DEFAULT_MODEL
+		)
+	}
+
+	/**
+	 * Ask AutoTrust, one question per call, and merge the answers
+	 *
+	 * @param decisionRequest The request
+	 *
+	 * @return An AiDecisionResponse with the summed token usage
+	 */
+	private any function decideAutoTrust( required AiDecisionRequest decisionRequest ){
+		prepareDecision( arguments.decisionRequest, "autotrust/jev-27b-vl" )
+
+		var questions = arguments.decisionRequest.getQuestions()
+		var answers   = {}
+		var usage     = { "input_tokens" : 0, "output_tokens" : 0 }
+		var responses = {}
+
+		for( var questionName in questions ){
+			var dataPacket = preRequest(
+				arguments.decisionRequest,
+				DecisionProtocol::toAutoTrust( arguments.decisionRequest, questions[ questionName ] )
+					.append( arguments.decisionRequest.getParams().filter( ( key, value ) => key != "model" ), false ),
+				"decision"
+			)
+			var response = sendDecisionRequest(
+				arguments.decisionRequest,
+				dataPacket,
+				variables.options.decisionURL ?: "https://api.novita.ai/v3/autotrust/v1/decide"
+			)
+
+			answers[ questionName ]   = DecisionProtocol::fromAutoTrust( response, questions[ questionName ] )
+			responses[ questionName ] = response
+			usage.input_tokens  += response.usage?.prompt_tokens ?: 0
+			usage.output_tokens += response.usage?.completion_tokens ?: 0
+		}
+
+		return buildDecisionResponse( arguments.decisionRequest, answers, arguments.decisionRequest.getModel(), usage, responses )
+	}
+
+}

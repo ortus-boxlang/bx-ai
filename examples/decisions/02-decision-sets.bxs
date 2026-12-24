@@ -1,0 +1,31 @@
+/**
+ * Decisions: reusable classes, pipelines and resilience (3.9.0)
+ *
+ * Run from the examples/decisions folder: boxlang 02-decision-sets.bxs
+ */
+
+provider = server.system.environment.DECISION_PROVIDER ?: "mock"
+options  = { providerOptions : { mockAnswers : { isSpam : 0.02, intent : "support" } } }
+
+triage = new ContactTriage()
+	.provider( provider, options )
+	// Try another provider if this one fails
+	.fallback( "mock" )
+	// Identical questions about identical input are answered from the cache
+	.cacheFor( 10 )
+	.timeout( 15 )
+
+result = triage.run( { name : "Ann", message : "The installer fails on Windows." } )
+println( "Intent: #result.getChoice( 'intent' )#" )
+
+// A decision is a runnable, so it can be piped
+route = triage.transform( answers => answers.isYes( "isSpam" ) ? "trash" : answers.getChoice( "intent" ) )
+println( "Route: #route.run( 'The installer fails on Windows.' )#" )
+
+// Ask more than one provider and average their probabilities
+agreed = aiDecide()
+	.consensus( [ "mock", "mock" ] )
+	.yesNo( "isSpam", "Is this spam?" )
+	.run( "Buy followers now!", {}, { providerOptions : { mockAnswers : { isSpam : 0.97 } } } )
+
+println( "Consensus spam probability: #agreed.getProbability( 'isSpam' )#" )
