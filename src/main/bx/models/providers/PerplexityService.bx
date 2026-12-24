@@ -13,6 +13,7 @@
  * governing permissions and limitations under the License.
  * ----------------------------------------------------------------------------------
  */
+import bxModules.bxai.models.decisions.DecisionProtocol;
 import bxModules.bxai.models.providers.capabilities.IAiDecisionService;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 
@@ -71,6 +72,19 @@ class extends="OpenAIService" implements="IAiChatService, IAiDecisionService" {
 			variables.options.decisionURL ?: "https://api.perplexity.ai/v1/decisions",
 			"pplx-decider-latest"
 		)
+	}
+
+	/**
+	 * Perplexity reads images as data URI parts of the state
+	 *
+	 * @param decisionRequest The request with the images
+	 * @param dataPacket      The body, changed in place
+	 *
+	 * @throws InvalidArgument when an image is not a data URI
+	 */
+	private void function addDecisionImages( required AiDecisionRequest decisionRequest, required struct dataPacket ){
+		arguments.decisionRequest.getImages().each( image => DecisionProtocol::parseImageData( image ) )
+		arguments.dataPacket.state = DecisionProtocol::toStateParts( arguments.dataPacket.state, arguments.decisionRequest.getImages() )
 	}
 
 }

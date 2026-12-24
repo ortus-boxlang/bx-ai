@@ -3,6 +3,14 @@ package ortus.boxlang.ai.providers;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.util.Base64;
+
+import javax.imageio.ImageIO;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -55,6 +63,56 @@ public class DecisionProvidersTest extends BaseIntegrationTest {
 			assertThat( variables.get( Key.of( "intent" ) ).toString() ).isAnyOf( "sales", "support" );
 			assertThat( ( ( Number ) variables.get( Key.of( "urgency" ) ) ).doubleValue() ).isAtLeast( 0.0 );
 		}
+	}
+
+	@DisplayName( "Live decisions judge an image" )
+	@ParameterizedTest( name = "{0}" )
+	@CsvSource( {
+	    "novita,     NOVITA_API_KEY",
+	    "openrouter, OPENROUTER_API_KEY",
+	    "typesafe,   TYPESAFE_API_KEY",
+	    "perplexity, PERPLEXITY_API_KEY",
+	    "cloudflare, CLOUDFLARE_API_KEY",
+	    "openai,     OPENAI_API_KEY"
+	} )
+	public void testLiveImageDecision( String provider, String keyName ) throws Exception {
+		String apiKey = dotenv.get( keyName, "" );
+		assumeTrue( !apiKey.isEmpty(), keyName + " is not set" );
+
+		variables.put( Key.of( "providerName" ), provider );
+		variables.put( Key.of( "key" ), apiKey );
+		variables.put( Key.of( "picture" ), redSquare() );
+
+		boolean completed = executeWithTimeoutHandling(
+		    """
+		    color = aiDecide( options = { provider: providerName, apiKey: key, logResponseToConsole: true } )
+		        .image( picture )
+		        .choice( "color", "What color is the square in the image?", [ "red", "blue", "green" ] )
+		        .run( "Look at the image." )
+		        .getChoice( "color" )
+		    """,
+		    context
+		);
+
+		if ( completed ) {
+			assertThat( variables.get( Key.of( "color" ) ).toString() ).isEqualTo( "red" );
+		}
+	}
+
+	/**
+	 * A 320x320 red PNG, large enough for every provider's minimum size
+	 *
+	 * @return The image as a data URI
+	 */
+	private static String redSquare() throws Exception {
+		BufferedImage	image		= new BufferedImage( 320, 320, BufferedImage.TYPE_INT_RGB );
+		Graphics2D		graphics	= image.createGraphics();
+		graphics.setColor( Color.RED );
+		graphics.fillRect( 0, 0, 320, 320 );
+		graphics.dispose();
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		ImageIO.write( image, "png", bytes );
+		return "data:image/png;base64," + Base64.getEncoder().encodeToString( bytes.toByteArray() );
 	}
 
 	@DisplayName( "The default provider list includes the decision only providers" )

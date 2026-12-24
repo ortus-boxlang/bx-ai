@@ -56,10 +56,10 @@ aiDecide( new ContactTriage() ).run( message )
 | Provider     | Default model          | Key                                              | Images |
 |--------------|------------------------|--------------------------------------------------|--------|
 | `novita`     | `jev-1.14`             | `NOVITA_API_KEY`                                 | with `autotrust/jev-27b-vl` |
-| `openrouter` | `~typesafe/jev-latest` | `OPENROUTER_API_KEY`                             | no     |
-| `typesafe`   | `jev-latest`           | `TYPESAFE_API_KEY`                               | no     |
-| `perplexity` | `pplx-decider-latest`  | `PERPLEXITY_API_KEY`                             | no     |
-| `cloudflare` | `clef`                 | `CLOUDFLARE_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`    | no     |
+| `openrouter` | `~typesafe/jev-latest` | `OPENROUTER_API_KEY`                             | Yes |
+| `typesafe`   | `jev-latest`           | `TYPESAFE_API_KEY`                               | Yes (beta) |
+| `perplexity` | `pplx-decider-latest`  | `PERPLEXITY_API_KEY`                             | Yes |
+| `cloudflare` | `clef`                 | `CLOUDFLARE_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`    | Yes |
 | `openai`     | `gpt-6-luna`           | `OPENAI_API_KEY`                                 | yes    |
 | `mock`       |                        | none                                             | no     |
 
@@ -74,6 +74,39 @@ OpenAI decisions use `options.decisionURL`, not `baseURL`: set it when you go th
 `fallback()` providers use their own default model and key. `consensus( [ "novita", "openrouter" ] )` asks all of them and averages the probabilities.
 
 A question the provider refuses counts as not answered: reading it throws `DecisionUnanswered`.
+
+## Images
+
+```javascript
+aiDecide().provider( "perplexity" )
+	.image( "data:image/png;base64,..." )
+	.yesNo( "damaged", "Is the item damaged?" )
+	.run( "Return request photo" )
+```
+
+A data URI works with every provider in the table above. A URL only works where the provider fetches it (OpenAI and some OpenRouter models). Perplexity, Cloudflare and TypeSafe fail with a clear error for a URL: the module never downloads it for you.
+
+**TypeSafe images are in beta.** They are sent behind TypeSafe's `TypeSafe-Danger-Zone-Images` header, PNG and JPEG only, and may change.
+
+Size and count limits differ per provider. Check theirs.
+
+## Rate limits
+
+`filter()`, `rank()` and `selectTools()` judge each item with its own request. At most 10 items are in flight at once:
+
+```javascript
+aiDecide().concurrency( 5 ).retries( 2 ).filter( messages, "Is this spam?" )
+```
+
+```javascript
+// Module settings, for everything or for one provider
+decisions : { concurrency : 10, retries : 3 },
+providers : { perplexity : { decisions : { concurrency : 5 } } }
+```
+
+The call wins over the provider settings, which win over the decision settings. The limit applies to each call, so two calls running together can have twice as many requests in flight. With `consensus()` each item is one request per provider.
+
+**Retries need BoxLang 1.20 or later.** A 429 or 503 is sent again up to 3 times, waiting as the `Retry-After` header says, else 1, 2 and 4 seconds, never more than 30. If the provider asks for longer, the request fails at once. On older versions each request is sent once. Retries apply to `run()` and the agent guard too, so a rate limited request is slow rather than failing fast: `retries( 0 )` turns them off.
 
 ## Collections and routing
 

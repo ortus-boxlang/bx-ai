@@ -1,5 +1,11 @@
 package ortus.boxlang.ai.decisions;
 
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.net.InetSocketAddress;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -490,6 +496,178 @@ public class AiDecisionTest extends BaseIntegrationTest {
 		     probability = check.run( "copy-test" ).getProbability( "mutated" )
 		     """ );
 		assertThat( ( ( Number ) get( "probability" ) ).doubleValue() ).isEqualTo( 0.1 );
+	}
+
+	/**
+	 * Run a decision against a closed port and keep the body that would have been sent
+	 *
+	 * @param provider The provider to build the request for
+	 */
+	private void captureImageRequest( String provider ) {
+		run( """
+		     sent = {}
+		     headers = {}
+		     listener = ( data ) => {
+		         if( data.decisionRequest.getState() == "image-test-%s" ) {
+		             sent.append( data.dataPacket )
+		             headers.append( data.decisionRequest.getHeaders() )
+		         }
+		     }
+		     boxRegisterInterceptor( listener, "onAIDecisionRequest" )
+		     try {
+		         aiDecide().provider( "%s", { apiKey: "test", accountId: "acct", decisionURL: "http://127.0.0.1:1" } )
+		             .retries( 0 ).image( "data:image/png;base64,AAAA" ).yesNo( "a", "b" ).run( "image-test-%s" )
+		     } catch( any e ){}
+		     boxUnregisterInterceptor( listener, "onAIDecisionRequest" )
+		     body = jsonSerialize( sent )
+		     headerNames = headers.keyList()
+		     """.formatted( provider, provider, provider ) );
+	}
+
+	@DisplayName( "Perplexity and OpenRouter send images as parts of the state" )
+	@ParameterizedTest
+	@ValueSource( strings = { "perplexity", "openrouter" } )
+	public void testStateImageParts( String provider ) {
+		captureImageRequest( provider );
+		run( """
+		     first = sent.state[ 1 ]
+		     partType = sent.state[ 2 ].type
+		     url = sent.state[ 2 ].image_url.url
+		     """ );
+		assertThat( get( "first" ).toString() ).isEqualTo( "image-test-" + provider );
+		assertThat( get( "partType" ) ).isEqualTo( "image_url" );
+		assertThat( get( "url" ) ).isEqualTo( "data:image/png;base64,AAAA" );
+	}
+
+	@DisplayName( "Cloudflare sends an images array" )
+	@Test
+	public void testCloudflareImages() {
+		captureImageRequest( "cloudflare" );
+		run( "image = sent.images[ 1 ]" );
+		assertThat( get( "image" ) ).isEqualTo( "data:image/png;base64,AAAA" );
+	}
+
+	@DisplayName( "TypeSafe sends images as assets behind its beta header" )
+	@Test
+	public void testTypeSafeImages() {
+		captureImageRequest( "typesafe" );
+		run( """
+		     assetId = sent.state.images[ 1 ]
+		     data = sent.assets[ assetId ].data_base64
+		     format = sent.assets[ assetId ].format
+		     content = sent.state.content
+		     """ );
+		assertThat( get( "data" ) ).isEqualTo( "AAAA" );
+		assertThat( get( "format" ) ).isEqualTo( "png" );
+		assertThat( get( "content" ) ).isEqualTo( "image-test-typesafe" );
+		assertThat( get( "headerNames" ).toString() ).contains( "TypeSafe-Danger-Zone-Images" );
+	}
+
+	@DisplayName( "An image URL is refused where only image data is accepted" )
+	@ParameterizedTest
+	@ValueSource( strings = { "perplexity", "cloudflare", "typesafe" } )
+	public void testImageUrlRefused( String provider ) {
+		Throwable error = assertThrows( Throwable.class, () -> run( """
+		                                                            aiDecide().provider( "%s", { apiKey: "test", accountId: "acct" } )
+		                                                                .image( "https://example.com/a.png" ).yesNo( "a", "b" ).run( "x" )
+		                                                            """.formatted( provider ) ) );
+		assertThat( error.getMessage() ).contains( "data URI" );
+	}
+
+	@DisplayName( "filter() keeps no more items in flight than its concurrency" )
+	@ParameterizedTest
+	@CsvSource( { "0, 10", "3, 3", "1, 1" } )
+	public void testConcurrency( int limit, int expected ) {
+		run( """
+		     running = createObject( "java", "java.util.concurrent.atomic.AtomicInteger" ).init()
+		     peak = createObject( "java", "java.util.concurrent.atomic.AtomicInteger" ).init()
+		     answer = ( text ) => {
+		         now = running.incrementAndGet()
+		         peak.set( max( peak.get(), now ) )
+		         sleep( 100 )
+		         running.decrementAndGet()
+		         return 1
+		     }
+		     check = aiDecide().provider( "mock", { providerOptions: { mockAnswers: { match: answer } } } )
+		     if( %d > 0 ) { check.concurrency( %d ) }
+		     kept = check.filter( arraySlice( listToArray( repeatString( "a,", 25 ) ), 1, 25 ), "Keep?" ).len()
+		     highest = peak.get()
+		     """.formatted( limit, limit ) );
+		assertThat( ( ( Number ) get( "kept" ) ).intValue() ).isEqualTo( 25 );
+		assertThat( ( ( Number ) get( "highest" ) ).intValue() ).isEqualTo( expected );
+	}
+
+	@DisplayName( "A rate limited decision is retried on BoxLang 1.20+, and sent once before that" )
+	@Test
+	public void testRetries() throws Exception {
+		AtomicInteger	calls	= new AtomicInteger();
+		HttpServer		server	= HttpServer.create( new InetSocketAddress( "127.0.0.1", 0 ), 0 );
+		server.createContext( "/", exchange -> {
+			exchange.getRequestBody().readAllBytes();
+			boolean	ok		= calls.incrementAndGet() % 3 == 0;
+			byte[]	body	= ( ok ? "{\"answers\":{\"a\":{\"type\":\"noul\",\"noul\":0.9}}}" : "{}" ).getBytes();
+			if ( !ok ) {
+				exchange.getResponseHeaders().add( "Retry-After", "0" );
+			}
+			exchange.sendResponseHeaders( ok ? 200 : 429, body.length );
+			exchange.getResponseBody().write( body );
+			exchange.close();
+		} );
+		server.start();
+		try {
+			variables.put( Key.of( "url" ), "http://127.0.0.1:" + server.getAddress().getPort() );
+			run( """
+			     parts = listToArray( server.boxlang.version, "." )
+			     retrying = val( parts[ 1 ] ) > 1 || val( parts[ 2 ] ) >= 20
+			     check = aiDecide().provider( "typesafe", { apiKey: "test", decisionURL: url } ).yesNo( "a", "b" )
+			     probability = -1
+			     try {
+			         probability = check.run( "retry-test" ).getProbability( "a" )
+			     } catch( "AiDecisionError" e ){}
+			     """ );
+			boolean retrying = ( Boolean ) get( "retrying" );
+			assertThat( calls.get() ).isEqualTo( retrying ? 3 : 1 );
+			calls.set( 0 );
+			run( "try { check.retries( 0 ).run( \"retry-off\" ) } catch( \"AiDecisionError\" e ){}" );
+			assertThat( calls.get() ).isEqualTo( 1 );
+		} finally {
+			server.stop( 0 );
+		}
+	}
+
+	@DisplayName( "Concurrency comes from the provider settings, then the decision settings" )
+	@Test
+	public void testConcurrencySettings() {
+		Object	providers	= moduleRecord.settings.get( Key.of( "providers" ) );
+		Object	decisions	= moduleRecord.settings.get( Key.of( "decisions" ) );
+		try {
+			run( """
+			     settings = getModuleInfo( "bxai" ).settings
+			     running = createObject( "java", "java.util.concurrent.atomic.AtomicInteger" ).init()
+			     peak = createObject( "java", "java.util.concurrent.atomic.AtomicInteger" ).init()
+			     answer = ( text ) => {
+			         now = running.incrementAndGet()
+			         peak.set( max( peak.get(), now ) )
+			         sleep( 100 )
+			         running.decrementAndGet()
+			         return 1
+			     }
+			     items = listToArray( "a,b,c,d,e,f,g,h,i" )
+			     check = aiDecide().provider( "mock", { providerOptions: { mockAnswers: { match: answer } } } )
+			     settings.decisions = { concurrency: 2 }
+			     check.filter( items, "Keep?" )
+			     general = peak.get()
+			     peak.set( 0 )
+			     settings.providers = { mock: { decisions: { concurrency: 4 } } }
+			     check.filter( items, "Keep?" )
+			     forProvider = peak.get()
+			     """ );
+		} finally {
+			moduleRecord.settings.put( Key.of( "providers" ), providers );
+			moduleRecord.settings.put( Key.of( "decisions" ), decisions );
+		}
+		assertThat( ( ( Number ) get( "general" ) ).intValue() ).isEqualTo( 2 );
+		assertThat( ( ( Number ) get( "forProvider" ) ).intValue() ).isEqualTo( 4 );
 	}
 
 }

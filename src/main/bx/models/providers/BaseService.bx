@@ -932,15 +932,14 @@ abstract class implements="IAiService" {
 	){
 		prepareDecision( arguments.decisionRequest, arguments.defaultModel )
 
-		if( !arguments.decisionRequest.getImages().isEmpty() ){
-			throw( type: "UnsupportedCapability", message: "Unsupported capability: provider [#getName()#] does not support images in decisions." )
-		}
-
 		var dataPacket = DecisionProtocol::toSystemOne( arguments.decisionRequest )
 		if( len( arguments.bodyModel ) ){
 			dataPacket.model = arguments.bodyModel
 		}
 		dataPacket.append( arguments.decisionRequest.getParams().filter( ( key, value ) => key != "model" ), false )
+		if( !arguments.decisionRequest.getImages().isEmpty() ){
+			addDecisionImages( arguments.decisionRequest, dataPacket )
+		}
 		dataPacket = preRequest( arguments.decisionRequest, dataPacket, "decision" )
 
 		var response = sendDecisionRequest( arguments.decisionRequest, dataPacket, arguments.decisionUrl )
@@ -958,6 +957,18 @@ abstract class implements="IAiService" {
 			payload.usage ?: {},
 			response
 		)
+	}
+
+	/**
+	 * Add the request's images to a System One body. Providers that accept images override this.
+	 *
+	 * @param decisionRequest The request with the images
+	 * @param dataPacket      The body, changed in place
+	 *
+	 * @throws UnsupportedCapability by default
+	 */
+	private void function addDecisionImages( required AiDecisionRequest decisionRequest, required struct dataPacket ){
+		throw( type: "UnsupportedCapability", message: "Unsupported capability: provider [#getName()#] does not support images in decisions." )
 	}
 
 	/**
@@ -1021,6 +1032,26 @@ abstract class implements="IAiService" {
 	}
 
 	/**
+	 * The retries of a decision request: the call's, else the provider's settings, else the decision
+	 * settings, else 3
+	 *
+	 * @param decisionRequest The request
+	 *
+	 * @return 0 or more
+	 */
+	private numeric function decisionRetries( required AiDecisionRequest decisionRequest ){
+		var retries = arguments.decisionRequest.getRetries()
+		if( retries < 0 ){
+			// getProviderSettings() keeps only params and options, so read the raw entry
+			var providers = static.MODULE_SETTINGS.providers ?: {}
+			retries       = ( providers[ variables.providerSlug ] ?: providers[ variables.name ] ?: {} ).decisions?.retries
+				?: static.MODULE_SETTINGS.decisions?.retries
+				?: 3
+		}
+		return max( 0, int( val( retries ) ) )
+	}
+
+	/**
 	 * The HTTP transport of decisions
 	 *
 	 * @param decisionRequest The request, for its key, headers, timeout and logging
@@ -1049,12 +1080,18 @@ abstract class implements="IAiService" {
 			println( jsonSerialize( arguments.dataPacket ) )
 		}
 
+		// BoxLang 1.20+ retries these. Older runtimes ignore the retry attributes and send once.
 		bx:http
-			url     = arguments.decisionUrl
-			method  = "post"
-			result  = "decisionResult"
-			charset = "utf-8"
-			timeout = arguments.decisionRequest.getTimeout()
+			url           = arguments.decisionUrl
+			method        = "post"
+			result        = "decisionResult"
+			charset       = "utf-8"
+			timeout       = arguments.decisionRequest.getTimeout()
+			retry         = decisionRetries( arguments.decisionRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = 30
+			retryOn       = "429,503"
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
 			if( arguments.decisionRequest.getSendAuthHeader() ){

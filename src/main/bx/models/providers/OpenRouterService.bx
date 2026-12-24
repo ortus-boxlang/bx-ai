@@ -13,6 +13,7 @@
  * governing permissions and limitations under the License.
  * ----------------------------------------------------------------------------------
  */
+import bxModules.bxai.models.decisions.DecisionProtocol;
 import bxModules.bxai.models.providers.capabilities.IAiDecisionService;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.providers.capabilities.IAiEmbeddingsService;
@@ -95,6 +96,16 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 			variables.options.decisionURL ?: "https://openrouter.ai/api/v1/decisions",
 			"~typesafe/jev-latest"
 		)
+	}
+
+	/**
+	 * OpenRouter reads images as parts of the state. URLs are passed on: only some of its models fetch them.
+	 *
+	 * @param decisionRequest The request with the images
+	 * @param dataPacket      The body, changed in place
+	 */
+	private void function addDecisionImages( required AiDecisionRequest decisionRequest, required struct dataPacket ){
+		arguments.dataPacket.state = DecisionProtocol::toStateParts( arguments.dataPacket.state, arguments.decisionRequest.getImages() )
 	}
 
 }

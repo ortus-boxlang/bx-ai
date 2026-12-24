@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New `decision` capability** (`IAiDecisionService`) on Novita, OpenRouter, TypeSafe, Perplexity, Cloudflare, OpenAI and the mock provider. `novita` and `typesafe` are new providers.
 - `fallback()`, `consensus()`, `cacheFor()`, `branch()`, `filter()`, `rank()`, `pick()`, `selectTools()` and `evals()` on a decision.
 - `DecisionGuardMiddleware` checks agent input, tool calls and output, with human review, shadow mode and an audit trail.
+- Images in decisions with `image()` on Perplexity, OpenRouter, Cloudflare and TypeSafe (beta), besides OpenAI and Novita.
+- `concurrency()` limits how many items `filter()`, `rank()` and `selectTools()` judge at once (default 10).
+- Decision requests retry a 429 or 503 on BoxLang 1.20+, honoring `Retry-After`. `retries()` changes the count (default 3).
 - New settings block `decisions` and events `beforeAIDecide`, `afterAIDecide`, `onAIDecisionRequest`, `onAIDecisionResponse`, `onAIDecisionGuard`.
 
 ### 🐛 Fixed

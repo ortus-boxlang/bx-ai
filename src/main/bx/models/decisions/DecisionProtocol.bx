@@ -263,4 +263,44 @@ class {
 		return entry
 	}
 
+	/**
+	 * Read an image data URI, for the providers that do not take URLs
+	 *
+	 * @param image The image as given to image()
+	 *
+	 * @return { type : "png|jpeg|webp", data : "base64" }
+	 *
+	 * @throws InvalidArgument when it is a URL or not a PNG, JPEG or WebP data URI
+	 */
+	static struct function parseImageData( required string image ){
+		var found = reFindNoCase( "^data:image/(png|jpe?g|webp);base64,", arguments.image, 1, true )
+		if( found.pos[ 1 ] != 1 ){
+			throw(
+				type    : "InvalidArgument",
+				message : "This provider needs images as a PNG, JPEG or WebP data URI (data:image/png;base64,...), not a URL or a file path."
+			)
+		}
+		var type = lcase( mid( arguments.image, found.pos[ 2 ], found.len[ 2 ] ) )
+		return {
+			"type" : type == "jpg" ? "jpeg" : type,
+			"data" : mid( arguments.image, found.len[ 1 ] + 1, len( arguments.image ) )
+		}
+	}
+
+	/**
+	 * Put images beside the state as image_url parts, as Perplexity and OpenRouter read them
+	 *
+	 * @param state  The state of the body
+	 * @param images The images
+	 *
+	 * @return The new state: the text first, then one part per image
+	 */
+	static array function toStateParts( required any state, required array images ){
+		var parts = [ isSimpleValue( arguments.state ) ? toString( arguments.state ) : jsonSerialize( arguments.state ) ]
+		for( var image in arguments.images ){
+			parts.append( { "type" : "image_url", "image_url" : { "url" : image } } )
+		}
+		return parts
+	}
+
 }

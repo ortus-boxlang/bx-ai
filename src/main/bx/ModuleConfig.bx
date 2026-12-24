@@ -141,7 +141,11 @@ class {
 			embeddings : {
 				defaultProvider : "",
 				defaultModel    : "",
-				defaultApiKey   : ""
+				defaultApiKey   : "",
+				// Items filter(), rank() and selectTools() judge at once
+				concurrency     : 10,
+				// Retries of a 429 or 503. Needs BoxLang 1.20+
+				retries         : 3
 			},
 			// Defaults for aiDecide(). Empty values use the default provider and its own decision model.
 			decisions : {

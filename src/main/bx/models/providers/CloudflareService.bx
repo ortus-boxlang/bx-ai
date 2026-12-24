@@ -20,6 +20,7 @@
  * 1. The `accountId` option
  * 2. The `CLOUDFLARE_ACCOUNT_ID` environment variable or system property
  */
+import bxModules.bxai.models.decisions.DecisionProtocol;
 import bxModules.bxai.models.providers.capabilities.IAiDecisionService;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.providers.capabilities.IAiEmbeddingsService;
@@ -146,9 +147,6 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 		var model = arguments.decisionRequest.getModel()
 		model     = len( model ) ? model.replace( "@cf/cloudflare/", "" ) : "clef"
 
-		if( !arguments.decisionRequest.getImages().isEmpty() ){
-			throw( type: "UnsupportedCapability", message: "Unsupported capability: images are not yet supported for Cloudflare decisions." )
-		}
 
 		return decideSystemOne(
 			arguments.decisionRequest,
@@ -156,6 +154,19 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 			model,
 			model
 		)
+	}
+
+	/**
+	 * Cloudflare reads images from an images array of data URIs
+	 *
+	 * @param decisionRequest The request with the images
+	 * @param dataPacket      The body, changed in place
+	 *
+	 * @throws InvalidArgument when an image is not a data URI
+	 */
+	private void function addDecisionImages( required AiDecisionRequest decisionRequest, required struct dataPacket ){
+		arguments.decisionRequest.getImages().each( image => DecisionProtocol::parseImageData( image ) )
+		arguments.dataPacket[ "images" ] = arguments.decisionRequest.getImages()
 	}
 
 }

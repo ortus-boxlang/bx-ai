@@ -46,9 +46,14 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	 * Minutes to cache identical decisions. 0 disables the cache.
 	 */
 	property name="cacheMinutes" type="numeric" default=0;
+	/**
+	 * Items filter(), rank() and selectTools() judge at once. 0 uses the settings.
+	 */
+	property name="maxConcurrency" type="numeric" default=0;
 
 	static {
 		MODULE_SETTINGS = getModuleInfo( "bxai" ).settings
+		DEFAULT_CONCURRENCY = 10
 		DEFAULT_LEVELS  = [ "not at all", "slightly", "moderately", "very", "extremely" ]
 		MAX_CHOICES     = 255
 	}
@@ -65,6 +70,7 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		variables.consensusProviders = []
 		variables.images             = []
 		variables.cacheMinutes       = 0
+		variables.maxConcurrency     = 0
 		configure()
 		return this
 	}
@@ -152,7 +158,45 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	}
 
 	/**
-	 * Judge an image too. Only some providers support images.
+	 * How many items filter(), rank() and selectTools() judge at once, to stay under the provider's
+	 * rate limit. The default is 10. It applies to each call, and with consensus() each item is one
+	 * request per provider.
+	 *
+	 * @param limit At least 1
+	 *
+	 * @return This decision, for chaining
+	 *
+	 * @throws InvalidArgument when the limit is below 1
+	 */
+	function concurrency( required numeric limit ){
+		if( arguments.limit < 1 ){
+			throw( type: "InvalidArgument", message: "concurrency() needs a limit of at least 1." )
+		}
+		variables.maxConcurrency = int( arguments.limit )
+		return this
+	}
+
+	/**
+	 * How many times a rate limited (429) or unavailable (503) request is sent again. The default is 3.
+	 * Needs BoxLang 1.20 or later: older runtimes send each request once.
+	 *
+	 * @param times 0 turns retries off
+	 *
+	 * @return This decision, for chaining
+	 *
+	 * @throws InvalidArgument when negative
+	 */
+	function retries( required numeric times ){
+		if( arguments.times < 0 ){
+			throw( type: "InvalidArgument", message: "retries() cannot be negative." )
+		}
+		variables.defaultOptions.retries = int( arguments.times )
+		return this
+	}
+
+	/**
+	 * Judge an image too. A data URI works with every provider that supports images; a URL only
+	 * works where the provider fetches it (OpenAI, some OpenRouter models).
 	 *
 	 * @param source A URL or a data URI
 	 *
@@ -700,9 +744,10 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		// classes before anything runs in parallel. Loading a class from several threads at once
 		// can leave it without some of its generated getters.
 		var answers = [ decideWith( questions_, arguments.items.first(), params_, options_ ) ]
+		var permits = createObject( "java", "java.util.concurrent.Semaphore" ).init( concurrencyLimit( params_, options_ ) )
 		var futures = []
 		for( var i = 2; i <= arguments.items.len(); i++ ){
-			futures.append( decideLater( questions_, arguments.items[ i ], params_, options_ ) )
+			futures.append( decideLater( questions_, arguments.items[ i ], params_, options_, permits ) )
 		}
 		for( var future in futures ){
 			answers.append( future.get() )
@@ -711,21 +756,58 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	}
 
 	/**
-	 * Run one decision on the io-tasks executor. It is a function of its own so each closure holds its own item.
+	 * Run one decision on the io-tasks executor, once a permit is free. It is a function of its own
+	 * so each closure holds its own item.
 	 *
 	 * @param questions The questions to answer
 	 * @param input     The content to judge
 	 * @param params    Model params
 	 * @param options   Request options
+	 * @param permits   The semaphore that limits the requests in flight
 	 *
 	 * @return A future of the AiDecisionResponse
 	 */
-	private any function decideLater( required struct questions, required any input, required struct params, required struct options ){
+	private any function decideLater(
+		required struct questions,
+		required any input,
+		required struct params,
+		required struct options,
+		required any permits
+	){
 		var questions_ = arguments.questions
 		var input_     = arguments.input
 		var params_    = arguments.params
 		var options_   = arguments.options
-		return asyncRun( () => decideWith( questions_, input_, params_, options_ ), "io-tasks" )
+		var permits_   = arguments.permits
+		return asyncRun( () => {
+			permits_.acquire()
+			try {
+				return decideWith( questions_, input_, params_, options_ )
+			} finally {
+				permits_.release()
+			}
+		}, "io-tasks" )
+	}
+
+	/**
+	 * The requests allowed in flight: concurrency(), else the provider's settings, else the decision
+	 * settings, else 10
+	 *
+	 * @param params  Model params
+	 * @param options Request options
+	 *
+	 * @return At least 1
+	 */
+	private numeric function concurrencyLimit( required struct params, required struct options ){
+		if( variables.maxConcurrency > 0 ){
+			return variables.maxConcurrency
+		}
+		var provider = resolveDefaults( arguments.params, arguments.options ).options.provider
+		var settings = static.MODULE_SETTINGS.providers ?: {}
+		var limit    = ( settings[ provider ] ?: {} ).decisions?.concurrency
+			?: static.MODULE_SETTINGS.decisions?.concurrency
+			?: static.DEFAULT_CONCURRENCY
+		return max( 1, int( val( limit ) ) )
 	}
 
 	/**
