@@ -37,19 +37,24 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	property name="decision";
 
 	/**
-	 * The risk question of the input. Empty skips the check.
+	 * The checks of the input: [ { question, reviewAbove?, rejectAbove? } ]
 	 */
-	property name="inputQuestion" type="string" default="";
+	property name="inputChecks" type="array";
 
 	/**
-	 * The risk question of every tool call. Empty skips the check.
+	 * The checks of every tool call
 	 */
-	property name="toolQuestion" type="string" default="";
+	property name="toolChecks" type="array";
 
 	/**
-	 * The risk question of the output. Empty skips the check.
+	 * The checks of every tool result
 	 */
-	property name="outputQuestion" type="string" default="";
+	property name="toolResultChecks" type="array";
+
+	/**
+	 * The checks of the output
+	 */
+	property name="outputChecks" type="array";
 
 	/**
 	 * The risk from which a human is asked
@@ -72,7 +77,8 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	property name="auditTrail" type="array";
 
 	static {
-		WITHHELD = "[Response withheld by the decision guard]"
+		WITHHELD        = "[Response withheld by the decision guard]"
+		WITHHELD_RESULT = "[Tool result withheld by the decision guard]"
 	}
 
 	/**
@@ -83,9 +89,10 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		variables.description     = "Checks agent input, tool calls and output with a decision model"
 		variables.auditTrail      = []
 		variables.decision        = new AiDecision()
-		variables.inputQuestion   = ""
-		variables.toolQuestion    = ""
-		variables.outputQuestion  = ""
+		variables.inputChecks      = []
+		variables.toolChecks       = []
+		variables.toolResultChecks = []
+		variables.outputChecks     = []
 		variables.reviewThreshold = 0.5
 		variables.rejectThreshold = 0.9
 		variables.isShadow        = false
@@ -119,38 +126,54 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 
 	/**
 	 * Check the input of an agent run
+	 * Calling it again adds a check. All the checks of a stage go in one request.
 	 *
 	 * @param question A yes/no question where yes means risky
+	 * @param options  Thresholds of this check only: { reviewAbove, rejectAbove }
 	 *
 	 * @return This middleware, for chaining
 	 */
-	function checkInput( required string question ){
-		variables.inputQuestion = arguments.question
-		return this
+	function checkInput( required string question, struct options = {} ){
+		return addCheck( variables.inputChecks, arguments.question, arguments.options )
 	}
 
 	/**
-	 * Check every tool call
+	 * Check every tool call before it runs. The model sees the tool, its arguments and the last user message.
+	 * Calling it again adds a check. All the checks of a stage go in one request.
 	 *
 	 * @param question A yes/no question where yes means risky
+	 * @param options  Thresholds of this check only: { reviewAbove, rejectAbove }
 	 *
 	 * @return This middleware, for chaining
 	 */
-	function checkTools( required string question ){
-		variables.toolQuestion = arguments.question
-		return this
+	function checkTools( required string question, struct options = {} ){
+		return addCheck( variables.toolChecks, arguments.question, arguments.options )
+	}
+
+	/**
+	 * Check every tool result before the model reads it. A risky result is withheld: the tool has already run.
+	 * Calling it again adds a check. All the checks of a stage go in one request.
+	 *
+	 * @param question A yes/no question where yes means risky
+	 * @param options  Thresholds of this check only: { reviewAbove, rejectAbove }
+	 *
+	 * @return This middleware, for chaining
+	 */
+	function checkToolResults( required string question, struct options = {} ){
+		return addCheck( variables.toolResultChecks, arguments.question, arguments.options )
 	}
 
 	/**
 	 * Check the model output of non streaming calls
+	 * Calling it again adds a check. All the checks of a stage go in one request.
 	 *
 	 * @param question A yes/no question where yes means risky
+	 * @param options  Thresholds of this check only: { reviewAbove, rejectAbove }
 	 *
 	 * @return This middleware, for chaining
 	 */
-	function checkOutput( required string question ){
-		variables.outputQuestion = arguments.question
-		return this
+	function checkOutput( required string question, struct options = {} ){
+		return addCheck( variables.outputChecks, arguments.question, arguments.options )
 	}
 
 	/**
@@ -200,10 +223,10 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	 */
 	AiMiddlewareResult function beforeAgentRun( required struct context ){
 		// agent.resume() runs again with the input that already got this far
-		if( !len( variables.inputQuestion ) || !isNull( arguments.context.options?._resumeContext ) ){
+		if( variables.inputChecks.isEmpty() || !isNull( arguments.context.options?._resumeContext ) ){
 			return AiMiddlewareResult.continue()
 		}
-		var verdict = assess( "input", variables.inputQuestion, arguments.context.input )
+		var verdict = assess( "input", variables.inputChecks, arguments.context.input )
 		if( verdict.action == "reject" ){
 			return AiMiddlewareResult.cancel( "The decision guard rejected this request" )
 		}
@@ -221,16 +244,17 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	 * @return Continue, reject or suspend
 	 */
 	AiMiddlewareResult function beforeToolCall( required struct context ){
-		if( !len( variables.toolQuestion ) ){
+		if( variables.toolChecks.isEmpty() ){
 			return AiMiddlewareResult.continue()
 		}
 		var toolName = arguments.context.toolName ?: arguments.context.tool.getName()
-		var verdict  = assess(
-			"tool",
-			variables.toolQuestion,
-			{ "tool" : toolName, "arguments" : arguments.context.toolArgs ?: {} },
-			toolName
-		)
+		var state    = { "tool" : toolName, "arguments" : arguments.context.toolArgs ?: {} }
+		// The request tells a wanted call from an unwanted one
+		var userAsked = lastUserMessage( arguments.context )
+		if( len( userAsked ) ){
+			state[ "request" ] = userAsked
+		}
+		var verdict = assess( "tool", variables.toolChecks, state, toolName )
 		if( verdict.action == "reject" ){
 			return AiMiddlewareResult.reject( "The decision guard judged this call too risky" )
 		}
@@ -238,6 +262,34 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 			return AiMiddlewareResult.suspend( { "reason" : verdict.reason, "toolName" : toolName } )
 		}
 		return AiMiddlewareResult.continue()
+	}
+
+	/**
+	 * Check a tool result before the model reads it
+	 *
+	 * @param context The hook context, with the tool and its arguments
+	 * @param handler Runs the tool
+	 *
+	 * @return The tool result, or a "Tool result withheld" notice
+	 */
+	any function wrapToolCall( required struct context, required function handler ){
+		var result = arguments.handler()
+		if( variables.toolResultChecks.isEmpty() || isNull( result ) ){
+			return result
+		}
+		var text = isSimpleValue( result ) ? toString( result ) : jsonSerialize( result )
+		if( !len( text ) ){
+			return result
+		}
+		var toolName = arguments.context.toolName ?: arguments.context.tool.getName()
+		var verdict  = assess(
+			"toolResult",
+			variables.toolResultChecks,
+			{ "tool" : toolName, "arguments" : arguments.context.toolArgs ?: {}, "result" : text },
+			toolName
+		)
+		// The tool already ran, so there is nothing to pause: both levels withhold the result
+		return verdict.action == "allow" ? result : static.WITHHELD_RESULT
 	}
 
 	/**
@@ -250,7 +302,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	 */
 	any function wrapLLMCall( required struct context, required function handler ){
 		var result = arguments.handler()
-		if( !len( variables.outputQuestion ) || !isStruct( result ) ){
+		if( variables.outputChecks.isEmpty() || !isStruct( result ) ){
 			return result
 		}
 
@@ -312,61 +364,135 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	 * @return The text, or a "Response withheld" notice
 	 */
 	private string function guardText( required string text ){
-		var verdict = assess( "output", variables.outputQuestion, arguments.text )
+		var verdict = assess( "output", variables.outputChecks, arguments.text )
 		// There is no way to pause a finished answer, so both levels withhold it
 		return verdict.action == "allow" ? arguments.text : static.WITHHELD
 	}
 
 	/**
-	 * Score the risk, record it in the audit trail and announce it. A failed check asks for review.
+	 * Add one check to a stage
 	 *
-	 * @param stage    "input", "tool" or "output"
-	 * @param question The yes/no risk question
-	 * @param state    The content to judge
-	 * @param toolName The tool, when the stage is "tool"
+	 * @param checks   The checks of the stage
+	 * @param question The yes/no risk question. Empty is ignored.
+	 * @param options  { reviewAbove, rejectAbove }
 	 *
-	 * @return The verdict, with action and reason. In shadow mode the action is always "allow".
+	 * @return This middleware, for chaining
 	 */
-	private struct function assess( required string stage, required string question, required any state, string toolName = "" ){
-		var entry = {
-			"stage"       : arguments.stage,
-			"toolName"    : arguments.toolName,
-			"question"    : arguments.question,
-			"probability" : -1,
-			"action"      : "review",
-			"reason"      : "",
-			"shadow"      : variables.isShadow,
-			"timestamp"   : now()
+	private function addCheck( required array checks, required string question, required struct options ){
+		var unknown = arguments.options.keyArray().filter( key => !listFindNoCase( "reviewAbove,rejectAbove", key ) )
+		if( !unknown.isEmpty() ){
+			throw(
+				type    : "InvalidArgument",
+				message : "Unknown guard check option [#unknown.toList()#]. Use reviewAbove or rejectAbove."
+			)
 		}
+		if( len( arguments.question ) ){
+			var check = duplicate( arguments.options )
+			check.question = arguments.question
+			arguments.checks.append( check )
+		}
+		return this
+	}
 
+	/**
+	 * The last thing the user wrote, skipping turns that only carry tool results
+	 *
+	 * @param context The hook context, with the chat request
+	 *
+	 * @return The text, or empty when there is none
+	 */
+	private string function lastUserMessage( required struct context ){
+		var messages = isNull( arguments.context.chatRequest ) ? [] : arguments.context.chatRequest.getMessages()
+		for( var i = messages.len(); i > 0; i-- ){
+			if( !isStruct( messages[ i ] ) || ( messages[ i ].role ?: "" ) != "user" ){
+				continue
+			}
+			var content = messages[ i ].content ?: ""
+			var text    = isArray( content )
+				? content.filter( part => isStruct( part ) && part.keyExists( "text" ) ).map( part => part.text ).toList( char( 10 ) )
+				: ( isSimpleValue( content ) ? toString( content ) : "" )
+			if( len( text ) ){
+				return text
+			}
+		}
+		return ""
+	}
+
+	/**
+	 * Score the risks in one request, record each check and announce it. A failed check asks for review.
+	 *
+	 * @param stage    "input", "tool", "toolResult" or "output"
+	 * @param checks   The checks of the stage
+	 * @param state    The content to judge
+	 * @param toolName The tool, for the tool stages
+	 *
+	 * @return The worst verdict, with action and reason. In shadow mode the action is always "allow".
+	 */
+	private struct function assess( required string stage, required array checks, required any state, string toolName = "" ){
+		var names     = arguments.checks.map( ( check, index ) => index == 1 ? "risk" : "risk#index#" )
+		var questions = [ : ]
+		arguments.checks.each( ( check, index ) => {
+			questions[ names[ index ] ] = { "type" : "boolean", "instructions" : check.question }
+		} )
+
+		var result  = javacast( "null", "" )
+		var failure = ""
 		try {
-			var result = variables.decision.decideWith(
-				{ "risk" : { "type" : "boolean", "instructions" : arguments.question } },
+			result = variables.decision.decideWith(
+				questions,
 				arguments.state,
 				variables.decision.getMergedParams(),
 				variables.decision.getMergedOptions()
 			)
-			entry.probability = result.getProbability( "risk" )
-			// A consensus that lost a member cannot allow anything
-			var incomplete    = !result.getMissing().isEmpty()
-			entry.action      = entry.probability >= variables.rejectThreshold
-				? "reject"
-				: ( entry.probability >= variables.reviewThreshold || incomplete ? "review" : "allow" )
-			entry.reason      = "Decision guard: [#arguments.question#] scored #entry.probability#"
-			if( incomplete ){
-				entry.reason &= ", without an answer from #result.getMissing().toList()#"
-			}
 		} catch( any e ){
-			// The provider's error stays in the audit trail and the log: people only see that it failed
-			entry.reason = "Decision guard could not check this #arguments.stage#"
-			entry.error  = e.message
-			writeLog( text: "#entry.reason#: #e.message#", type: "warning", log: "ai" )
+			failure = e.message
 		}
 
-		variables.auditTrail.append( entry )
-		BoxAnnounce( "onAIDecisionGuard", duplicate( entry ) )
+		var severity = { "allow" : 1, "review" : 2, "reject" : 3 }
+		var worst    = { "action" : "allow", "reason" : "" }
+		for( var i = 1; i <= arguments.checks.len(); i++ ){
+			var check = arguments.checks[ i ]
+			var entry = {
+				"stage"       : arguments.stage,
+				"toolName"    : arguments.toolName,
+				"question"    : check.question,
+				"probability" : -1,
+				"action"      : "review",
+				"reason"      : "",
+				"shadow"      : variables.isShadow,
+				"timestamp"   : now()
+			}
 
-		return variables.isShadow ? { "action" : "allow", "reason" : entry.reason } : entry
+			try {
+				if( len( failure ) ){
+					throw( type : "DecisionGuardError", message : failure )
+				}
+				entry.probability = result.getProbability( names[ i ] )
+				// A consensus that lost a member cannot allow anything
+				var incomplete    = !result.getMissing().isEmpty()
+				entry.action      = entry.probability >= ( check.rejectAbove ?: variables.rejectThreshold )
+					? "reject"
+					: ( entry.probability >= ( check.reviewAbove ?: variables.reviewThreshold ) || incomplete ? "review" : "allow" )
+				entry.reason      = "Decision guard: [#check.question#] scored #entry.probability#"
+				if( incomplete ){
+					entry.reason &= ", without an answer from #result.getMissing().toList()#"
+				}
+			} catch( any e ){
+				// The provider's error stays in the audit trail and the log: people only see that it failed
+				entry.reason = "Decision guard could not check this #arguments.stage#"
+				entry.error  = e.message
+				writeLog( text: "#entry.reason#: #e.message#", type: "warning", log: "ai" )
+			}
+
+			variables.auditTrail.append( entry )
+			BoxAnnounce( "onAIDecisionGuard", duplicate( entry ) )
+
+			if( !len( worst.reason ) || severity[ entry.action ] > severity[ worst.action ] ){
+				worst = { "action" : entry.action, "reason" : entry.reason }
+			}
+		}
+
+		return variables.isShadow ? { "action" : "allow", "reason" : worst.reason } : worst
 	}
 
 }

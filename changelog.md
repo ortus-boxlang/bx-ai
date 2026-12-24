@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Decisions with `aiDecide()`.** Typed yes/no, choice and score questions answered with probabilities by decision models, with a fluent reusable builder that is also a runnable, and `AiDecisionSet` classes. See `src/docs/main-components/decisions.md`.
 - **New `decision` capability** (`IAiDecisionService`) on Novita, OpenRouter, TypeSafe, Perplexity, Cloudflare, OpenAI and the mock provider. `novita` and `typesafe` are new providers.
 - `fallback()`, `consensus()`, `cacheFor()`, `branch()`, `filter()`, `rank()`, `pick()`, `selectTools()` and `evals()` on a decision.
-- `DecisionGuardMiddleware` checks agent input, tool calls and output, with human review, shadow mode and an audit trail.
+- `DecisionGuardMiddleware` checks agent input, tool calls, tool results and output, with several checks per stage, per check thresholds, human review, shadow mode and an audit trail. Tool call checks also see what the user asked for.
 - Images in decisions with `image()` on Perplexity, OpenRouter, Cloudflare and TypeSafe (beta), besides OpenAI and Novita. `image()` returns a copy of the decision, so a reused decision does not collect images; a decision set uses `addImage()` in `configure()`.
 - `concurrency()` limits how many items `filter()`, `rank()` and `selectTools()` judge at once (default 10).
 - Decision requests retry a 429 or 503 on BoxLang 1.20+, honoring `Retry-After`. `retries()` changes the count (default 3).
