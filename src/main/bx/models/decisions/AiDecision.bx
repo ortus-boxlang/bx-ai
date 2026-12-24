@@ -448,15 +448,36 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	 * One decision per item, in parallel, answered in the order of the items
 	 */
 	private array function decideEach( required array items, required struct questions ){
+		if( arguments.items.isEmpty() ){
+			return []
+		}
 		var questions_ = arguments.questions
 		var params_    = getMergedParams()
 		var options_   = getMergedOptions()
-		return arguments.items
-			.map( item => {
-				var current = item
-				return asyncRun( () => decideWith( questions_, current, params_, options_ ), "io-tasks" )
-			} )
-			.map( future => future.get() )
+
+		// The first item is decided on this thread: it loads the request, response and provider
+		// classes before anything runs in parallel. Loading a class from several threads at once
+		// can leave it without some of its generated getters.
+		var answers = [ decideWith( questions_, arguments.items.first(), params_, options_ ) ]
+		var futures = []
+		for( var i = 2; i <= arguments.items.len(); i++ ){
+			futures.append( decideLater( questions_, arguments.items[ i ], params_, options_ ) )
+		}
+		for( var future in futures ){
+			answers.append( future.get() )
+		}
+		return answers
+	}
+
+	/**
+	 * A function of its own, so each closure holds its own item
+	 */
+	private any function decideLater( required struct questions, required any input, required struct params, required struct options ){
+		var questions_ = arguments.questions
+		var input_     = arguments.input
+		var params_    = arguments.params
+		var options_   = arguments.options
+		return asyncRun( () => decideWith( questions_, input_, params_, options_ ), "io-tasks" )
 	}
 
 	/**
