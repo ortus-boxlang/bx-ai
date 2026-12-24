@@ -147,6 +147,21 @@ public class HttpRetryTest extends BaseIntegrationTest {
 		assertThat( calls.get() ).isEqualTo( 1 );
 	}
 
+	@DisplayName( "Bedrock honors the retries of the call" )
+	@Test
+	public void testBedrockRetriesOfTheCall() {
+		run( """
+		     options = { region: "us-east-1", awsAccessKeyId: "test", awsSecretAccessKey: "test", baseURL: url }
+		     bedrock = aiService( "bedrock", options )
+		     try { bedrock.chat( aiChatRequest( "hi", {}, { retries: 0 } ) ) } catch( any e ){}
+		     """ );
+		assertThat( calls.get() ).isEqualTo( 1 );
+
+		calls.set( 0 );
+		run( "try { bedrock.chat( aiChatRequest( 'hi' ) ) } catch( any e ){}" );
+		assertThat( calls.get() ).isEqualTo( retriedCalls() );
+	}
+
 	@DisplayName( "The call beats the provider settings, which beat the global setting" )
 	@Test
 	public void testPrecedence() {
