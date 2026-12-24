@@ -1,0 +1,34 @@
+/**
+ * Decisions: the basics (3.9.0)
+ *
+ * A decision model answers typed questions with probabilities instead of text.
+ * Runs offline on the mock provider. For real answers:
+ *   DECISION_PROVIDER=novita NOVITA_API_KEY=... boxlang examples/decisions/01-basics.bxs
+ */
+
+provider = server.system.environment.DECISION_PROVIDER ?: "mock"
+// Only the mock provider reads mockAnswers
+options = { providerOptions : { mockAnswers : { isSpam : 0.04, intent : "sales", urgency : 2 } } }
+
+message = "Hi, we are a team of 40 and need pricing for BoxLang support this quarter."
+
+triage = aiDecide()
+	.provider( provider, options )
+	.yesNo( "isSpam", "Is this contact form message spam?" )
+	.choice( "intent", "What does the sender want?", [ "sales", "support", "other" ] )
+	.score( "urgency", "How urgent is it?" )
+
+result = triage.run( message )
+
+println( "Spam probability: #result.getProbability( 'isSpam' )#" )
+println( "Is spam: #result.isYes( 'isSpam', 0.8 )#" )
+println( "Intent: #result.getChoice( 'intent' )# (#result.getConfidence( 'intent' )#)" )
+println( "Urgency level: #result.getScore( 'urgency' )#" )
+
+// Act on thresholds, from high to low. Only the first match runs.
+action = result.match( "isSpam" )
+	.above( 0.9, () => "drop" )
+	.above( 0.5, () => "hold for review" )
+	.otherwise( () => "send to sales" )
+
+println( "Action: #action#" )
