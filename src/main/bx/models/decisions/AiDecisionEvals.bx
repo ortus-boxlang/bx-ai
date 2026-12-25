@@ -138,7 +138,8 @@ class {
 				}
 				tally.accuracy = tally.correct / tally.total
 
-				if( !variables.compared.isEmpty() && isBoolean( expected ) && ( !result.isAnswered( name ) || result.getAnswer( name ).type == "boolean" ) ){
+				// isBoolean() also accepts 1 and "yes", so go by the question's own type
+				if( !variables.compared.isEmpty() && ( variables.decision.getQuestions()[ name ]?.type ?: "" ) == "boolean" && isBoolean( expected ) ){
 					scoreThresholds( tally, result, name, expected )
 				}
 			}

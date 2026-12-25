@@ -198,7 +198,10 @@ agent = aiAgent( tools: tools, middleware: guard, checkpointer: aiMemory( "cache
 - `shadow()` records without blocking. Read `getAuditTrail()` or listen to `onAIDecisionGuard`.
 - Limits: a suspended input cannot be resumed, and output is checked on non streaming calls only.
 - A `consensus()` with a member that fails or refuses goes to review, never allow.
-- Users see a generic message. The score, question and any provider error are in the audit trail.
+- The sender of an input and the model see a generic message. The score, question and any provider error are in the audit trail.
+- Thresholds are from 0 to 1. Anything else throws `InvalidArgument`.
+- `checkOutput()` also judges Claude thinking and structured output. A risky structured output is replaced with `{ "withheld": "..." }`.
+- In a pipeline with a chat model, an `apiKey` passed to the run is for the model. A decision step only gets it when the options also name its provider.
 - A rejected input on `agent.stream()` sends no chunks.
 - Keep hard rules (for example `GuardrailMiddleware` blocked tools) for what must never happen, and list them **before** this guard. The first middleware to stop a call wins, and resuming an approved call does not run the checks again.
 

@@ -700,29 +700,15 @@ class extends="BaseService" implements="IAiChatService" {
 		var result = arguments.chatRequest.fireWrapMiddleware(
 			hook         : "wrapLLMCall",
 			context      : llmContext,
-			innerFunction: () => sendChatRequest( capturedChatRequest, capturedDataPacket )
+			// Thinking is attached inside the call, so wrapLLMCall middleware can judge it
+			innerFunction: () => attachThinking( sendChatRequest( capturedChatRequest, capturedDataPacket ) )
 		)
 
-		// Surface the model's thinking on the standard `reasoning` key BEFORE afterLLMCall runs,
-		// so an OutputGuard can inspect and scrub it — attaching it further down (just before the
-		// returnFormat switch, where this used to live) meant reasoning reached the caller having
-		// never been scanned. Claude's sync `raw` format returns Anthropic's own native envelope
-		// (pre-existing behavior, not an OpenAI `choices[]` shape), so reasoning is attached at the
-		// top level here; the streaming path uses the normalized `delta.reasoning` like everyone
-		// else. Never merged into `content` — that is the answer, and what memory keeps.
-		//
-		// The native `thinking` blocks are deliberately left untouched: they must be echoed back to
-		// Anthropic complete and unmodified within a tool-use turn, so this derived string is the
-		// only copy a guard may rewrite.
-		var nativeReasoning = ""
-		if( isStruct( result ) && result.keyExists( "content" ) && isArray( result.content ) ){
-			var thinkingBlocks = result.content.filter( block -> ( block?.type ?: "" ) == "thinking" )
-			if( thinkingBlocks.len() ){
-				nativeReasoning = thinkingBlocks
-					.map( block -> block.thinking ?: "" )
-					.toList( "" )
-				result[ "reasoning" ] = nativeReasoning
-			}
+		// The thinking as it arrived, to tell later whether a guard rewrote the derived `reasoning`.
+		// Also attaches it for a response that a middleware supplied instead of calling Claude.
+		var nativeReasoning = thinkingText( result )
+		if( len( nativeReasoning ) && !result.keyExists( "reasoning" ) ){
+			result[ "reasoning" ] = nativeReasoning
 		}
 
 		// -------------------------------------------------------------------------------------------
@@ -994,6 +980,40 @@ class extends="BaseService" implements="IAiChatService" {
 			case "single": default:
 				return content;
 		}
+	}
+
+	/**
+	 * The text of the thinking blocks of a native response
+	 *
+	 * @result The native envelope
+	 *
+	 * @return The thinking, or empty when there is none
+	 */
+	private string function thinkingText( required any result ){
+		if( !isStruct( arguments.result ) || !isArray( arguments.result.content ?: "" ) ){
+			return ""
+		}
+		return arguments.result.content
+			.filter( block -> ( block?.type ?: "" ) == "thinking" )
+			.map( block -> block.thinking ?: "" )
+			.toList( "" )
+	}
+
+	/**
+	 * Surface the model's thinking on the standard `reasoning` key, so middleware can inspect and
+	 * scrub it. Never merged into `content`, and the native `thinking` blocks stay untouched:
+	 * Anthropic requires them echoed back unmodified within a tool-use turn.
+	 *
+	 * @result The native envelope
+	 *
+	 * @return The same envelope
+	 */
+	private any function attachThinking( required any result ){
+		var thinking = thinkingText( arguments.result )
+		if( len( thinking ) ){
+			arguments.result[ "reasoning" ] = thinking
+		}
+		return arguments.result
 	}
 
 	/**

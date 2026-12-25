@@ -184,7 +184,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	 * @return This middleware, for chaining
 	 */
 	function reviewAbove( required numeric threshold ){
-		variables.reviewThreshold = arguments.threshold
+		variables.reviewThreshold = validThreshold( arguments.threshold )
 		return this
 	}
 
@@ -196,7 +196,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	 * @return This middleware, for chaining
 	 */
 	function rejectAbove( required numeric threshold ){
-		variables.rejectThreshold = arguments.threshold
+		variables.rejectThreshold = validThreshold( arguments.threshold )
 		return this
 	}
 
@@ -231,7 +231,8 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 			return AiMiddlewareResult.cancel( "The decision guard rejected this request" )
 		}
 		if( verdict.action == "review" ){
-			return AiMiddlewareResult.suspend( { "reason" : verdict.reason, "stage" : "input" } )
+			// This reaches whoever sent the input: the question and score stay in the audit trail
+			return AiMiddlewareResult.suspend( { "reason" : "The decision guard needs a person to review this request", "stage" : "input" } )
 		}
 		return AiMiddlewareResult.continue()
 	}
@@ -346,10 +347,18 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		var responseContext = { "result" : result }
 		var text            = PromptSecurity::getResponseText( responseContext )
 		var reasoning       = PromptSecurity::getResponseReasoningParts( responseContext )
-		var judged          = reasoning.reduce( ( all, part ) => listAppend( all, part, char( 10 ) ), text )
+		// Claude returns structured output as the input of a forced tool call, not as text
+		var structured = isArray( result.content ?: "" )
+			? result.content.filter( block => isStruct( block ) && ( block.type ?: "" ) == "tool_use" && ( block.name ?: "" ) == "structured_output" )
+			: []
+		var answer = structured.reduce( ( all, block ) => listAppend( all, jsonSerialize( block.input ?: {} ), char( 10 ) ), text )
+		var judged = reasoning.reduce( ( all, part ) => listAppend( all, part, char( 10 ) ), answer )
 		if( len( judged ) && guardText( judged ) != judged ){
 			PromptSecurity::setResponseText( responseContext, static.WITHHELD )
 			PromptSecurity::setResponseReasoningParts( responseContext, reasoning.map( part => "" ) )
+			for( var block in structured ){
+				block.input = { "withheld" : static.WITHHELD }
+			}
 		}
 		return result
 	}
@@ -388,10 +397,27 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		}
 		if( len( arguments.question ) ){
 			var check = duplicate( arguments.options )
+			for( var key in check ){
+				validThreshold( check[ key ] )
+			}
 			check.question = arguments.question
 			arguments.checks.append( check )
 		}
 		return this
+	}
+
+	/**
+	 * A threshold such as 90 would silently allow everything, so only 0 to 1 is accepted
+	 *
+	 * @param threshold The value to check
+	 *
+	 * @return The same value
+	 */
+	private numeric function validThreshold( required any threshold ){
+		if( !isNumeric( arguments.threshold ) || arguments.threshold < 0 || arguments.threshold > 1 ){
+			throw( type : "InvalidArgument", message : "A guard threshold is a number from 0 to 1, got [#arguments.threshold#]." )
+		}
+		return arguments.threshold
 	}
 
 	/**
