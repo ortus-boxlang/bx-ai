@@ -27,9 +27,19 @@ import bxModules.bxai.models.decisions.DecisionMatch;
 class extends="AiBaseResponse" {
 
 	/**
-	 * The consensus providers that failed or refused a question. Empty outside consensus().
+	 * The consensus or escalation providers that failed or refused a question
 	 */
 	property name="missing" type="array";
+
+	/**
+	 * Every answer each provider gave, by question name: [ { provider, model, used, ...answer or error } ]
+	 */
+	property name="traces" type="struct";
+
+	/**
+	 * The questions escalateTo() asked again
+	 */
+	property name="escalated" type="array";
 
 	/**
 	 * The provider neutral answers, by question name
@@ -65,7 +75,102 @@ class extends="AiBaseResponse" {
 		variables.missing = []
 		variables.usage   = arguments.usage
 		variables.raw     = arguments.raw
+		variables.escalated = []
+		variables.traces    = {}
+		// Each answer says who gave it, also after answers of several providers are mixed
+		for( var name in variables.answers ){
+			variables.answers[ name ].provider = arguments.provider
+			variables.answers[ name ].model    = arguments.model
+			variables.traces[ name ]           = [ traceEntry( variables.answers[ name ] ) ]
+		}
 		return this
+	}
+
+	/**
+	 * Who answered a question: one entry per provider that was asked, in order. Failed providers
+	 * have an error, which can hold internal details: do not show it to end users.
+	 *
+	 * @param name The question. Empty returns the trace of every question.
+	 *
+	 * @return The entries of the question, or all of them by question name
+	 */
+	any function getTrace( string name = "" ){
+		return len( arguments.name ) ? ( variables.traces[ arguments.name ] ?: [] ) : variables.traces
+	}
+
+	/**
+	 * Record the providers that failed before this one answered
+	 *
+	 * @param attempts  [ { provider, model, used, error } ]
+	 *
+	 * @return This response
+	 */
+	function addFailedAttempts( required array attempts ){
+		for( var name in variables.traces ){
+			variables.traces[ name ] = duplicate( arguments.attempts ).append( variables.traces[ name ], true )
+		}
+		return this
+	}
+
+	/**
+	 * Add an entry to the trace of a question, leaving its answer as it is
+	 *
+	 * @param name  The question
+	 * @param entry The trace entry
+	 *
+	 * @return This response
+	 */
+	function addTrace( required string name, required struct entry ){
+		if( !variables.traces.keyExists( arguments.name ) ){
+			variables.traces[ arguments.name ] = []
+		}
+		variables.traces[ arguments.name ].append( arguments.entry )
+		return this
+	}
+
+	/**
+	 * Use a second opinion for a question
+	 *
+	 * @param name  The question
+	 * @param other The response that answered it again
+	 *
+	 * @return This response
+	 */
+	function replaceAnswer( required string name, required any other ){
+		for( var entry in getTrace( arguments.name ) ){
+			entry.used = false
+		}
+		variables.answers[ arguments.name ] = arguments.other.getAnswer( arguments.name )
+		return addTrace( arguments.name, traceEntry( variables.answers[ arguments.name ] ) )
+	}
+
+	/**
+	 * Add the tokens of another call
+	 *
+	 * @param other The usage that call reported
+	 *
+	 * @return This response
+	 */
+	function addUsage( required struct other ){
+		for( var key in arguments.other ){
+			if( isNumeric( arguments.other[ key ] ) ){
+				variables.usage[ key ] = ( variables.usage[ key ] ?: 0 ) + arguments.other[ key ]
+			}
+		}
+		return this
+	}
+
+	/**
+	 * The trace entry of an answer
+	 *
+	 * @param answer The answer, with its provider and model
+	 *
+	 * @return A copy of it, marked as used unless it is a refusal
+	 */
+	private struct function traceEntry( required struct answer ){
+		var entry  = duplicate( arguments.answer )
+		entry.used = entry.type != "refusal"
+		return entry
 	}
 
 	/**
@@ -185,7 +290,7 @@ class extends="AiBaseResponse" {
 	 * @return The base response fields plus answers and usage
 	 */
 	struct function toStruct(){
-		return getBaseStruct().append( { "answers" : variables.answers, "usage" : variables.usage } )
+		return getBaseStruct().append( { "answers" : variables.answers, "usage" : variables.usage, "escalated" : variables.escalated } )
 	}
 
 }
