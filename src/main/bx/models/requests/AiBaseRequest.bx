@@ -146,6 +146,12 @@ abstract class{
 	property name="agentName" type="string" default="";
 
 	/**
+	 * What middleware remember about this request only, keyed by middleware. One middleware instance
+	 * serves every run of its agent, so anything counted per run belongs here.
+	 */
+	property name="middlewareState" type="struct";
+
+	/**
 	 * Optional CancellationToken for this request, threaded down from
 	 * AiAgent.run()/stream()'s `options.cancellationToken`. Any request type can carry one —
 	 * RunControlMiddleware reads it at beforeLLMCall/beforeToolCall to honour an external

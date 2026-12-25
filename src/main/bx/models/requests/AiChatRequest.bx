@@ -95,6 +95,7 @@ class extends="AiBaseRequest"{
 		var agentRun        = options._agentContext ?: {}
 		variables.runId     = agentRun.runId ?: ""
 		variables.agentName = isNull( agentRun.agent ) ? "" : agentRun.agent.getAgentName()
+		variables.middlewareState = {}
 
 		// Provider-specific options
 		variables.providerOptions = options.providerOptions ?: {};
