@@ -583,7 +583,7 @@ public class AiDecisionTest extends BaseIntegrationTest {
 		     peak = createObject( "java", "java.util.concurrent.atomic.AtomicInteger" ).init()
 		     answer = ( text ) => {
 		         now = running.incrementAndGet()
-		         peak.set( max( peak.get(), now ) )
+		         peak.accumulateAndGet( now, ( a, b ) => max( a, b ) )
 		         sleep( 100 )
 		         running.decrementAndGet()
 		         return 1
@@ -647,7 +647,7 @@ public class AiDecisionTest extends BaseIntegrationTest {
 			     peak = createObject( "java", "java.util.concurrent.atomic.AtomicInteger" ).init()
 			     answer = ( text ) => {
 			         now = running.incrementAndGet()
-			         peak.set( max( peak.get(), now ) )
+			         peak.accumulateAndGet( now, ( a, b ) => max( a, b ) )
 			         sleep( 100 )
 			         running.decrementAndGet()
 			         return 1

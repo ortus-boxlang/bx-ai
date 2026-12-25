@@ -45,8 +45,8 @@ public class AiDecisionEvalsTest extends BaseIntegrationTest {
 	@Test
 	public void testThresholds() {
 		run( """
-		     calls = 0
-		     listener = ( data ) => { calls++ }
+		     calls = createObject( "java", "java.util.concurrent.atomic.AtomicInteger" ).init()
+		     listener = ( data ) => { calls.incrementAndGet() }
 		     boxRegisterInterceptor( listener, "beforeAIDecide" )
 		     report = spam.evals( samples ).thresholds( [ 0.5, 0.7, 0.9 ] ).report()
 		     question = report.questions.isSpam
@@ -56,8 +56,9 @@ public class AiDecisionEvalsTest extends BaseIntegrationTest {
 		     negatives = question.thresholds.map( row => row.falseNegatives ).toList()
 		     mainAccuracy = report.accuracy
 		     plain = spam.evals( samples ).report().questions.isSpam.keyExists( "thresholds" )
+		     sent = calls.get()
 		     """ );
-		assertThat( get( "calls" ) ).isEqualTo( "8" );
+		assertThat( get( "sent" ) ).isEqualTo( "8" );
 		assertThat( get( "best" ) ).isEqualTo( "0.7" );
 		assertThat( get( "accuracies" ) ).isEqualTo( "0.75,1,0.75" );
 		assertThat( get( "positives" ) ).isEqualTo( "1,0,0" );
@@ -94,7 +95,7 @@ public class AiDecisionEvalsTest extends BaseIntegrationTest {
 		     peak = createObject( "java", "java.util.concurrent.atomic.AtomicInteger" ).init()
 		     slow = aiDecide().provider( "mock", { providerOptions: { mockAnswers: { isSpam: text => {
 		         var now = running.incrementAndGet()
-		         if( now > peak.get() ) peak.set( now )
+		         peak.accumulateAndGet( now, ( a, b ) => max( a, b ) )
 		         sleep( 100 )
 		         running.decrementAndGet()
 		         return 0
