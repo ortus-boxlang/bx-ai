@@ -729,6 +729,8 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 		if( !len( callOptions.provider ?: "" ) || callOptions.provider != ( variables.defaultOptions.provider ?: "" ) ){
 			callOptions = withoutProviderKeys( callOptions )
 			callOptions.delete( "provider" )
+			// A chat profile must not pick the provider that judges
+			callOptions.delete( "profile" )
 		}
 		return getMergedOptions( callOptions )
 	}
