@@ -50,6 +50,9 @@ public class MaxToolCallsPerRunTest extends BaseIntegrationTest {
 		return String.valueOf( variables.get( Key.of( name ) ) );
 	}
 
+	/**
+	 * A run started mid-way must not give the first run its calls back
+	 */
 	@DisplayName( "Another run does not reset this run's count" )
 	@Test
 	public void testOtherRunDoesNotReset() {
@@ -67,6 +70,9 @@ public class MaxToolCallsPerRunTest extends BaseIntegrationTest {
 		assertThat( get( "pings" ) ).isEqualTo( "2" );
 	}
 
+	/**
+	 * A run started mid-way must not use up the first run's limit
+	 */
 	@DisplayName( "Another run's calls are not charged to this run" )
 	@Test
 	public void testOtherRunIsNotCharged() {
