@@ -419,7 +419,8 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 					return {
 						toolName    : entry.toolName,
 						toolArgs    : ( isStruct( entry.toolArgs ) ) ? entry.toolArgs : {},
-						suspensionID: data.suspensionID ?: ""
+						suspensionID: data.suspensionID ?: "",
+						reason      : data.reason ?: ""
 					}
 				} )
 				batchResult = AiMiddlewareResult.suspend( { pendingActions: pendingActions } )
@@ -823,7 +824,8 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 					return {
 						toolName    : entry.toolName,
 						toolArgs    : ( isStruct( entry.toolArgs ) ) ? entry.toolArgs : {},
-						suspensionID: data.suspensionID ?: ""
+						suspensionID: data.suspensionID ?: "",
+						reason      : data.reason ?: ""
 					}
 				} )
 				batchResult = AiMiddlewareResult.suspend( { pendingActions: pendingActions } )

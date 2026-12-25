@@ -391,7 +391,8 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService" 
 						return {
 							toolName    : entry.toolName,
 							toolArgs    : ( isStruct( entry.toolArgs ) ) ? entry.toolArgs : {},
-							suspensionID: data.suspensionID ?: ""
+							suspensionID: data.suspensionID ?: "",
+							reason      : data.reason ?: ""
 						}
 					} )
 					batchResult = AiMiddlewareResult.suspend( { pendingActions: pendingActions } )

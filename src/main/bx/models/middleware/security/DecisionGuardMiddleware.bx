@@ -72,9 +72,15 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	property name="isShadow" type="boolean" default=false;
 
 	/**
-	 * Every check made: { stage, toolName, question, probability, action, reason, shadow, timestamp }
+	 * The newest checks: { stage, toolName, question, probability, action, reason, shadow, timestamp,
+	 * agentName, runId, threadId, userId }
 	 */
 	property name="auditTrail" type="array";
+
+	/**
+	 * How many checks the audit trail keeps
+	 */
+	property name="auditLimit" type="numeric" default=1000;
 
 	static {
 		WITHHELD        = "[Response withheld by the decision guard]"
@@ -83,8 +89,15 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 
 	/**
 	 * Create a guard with no checks, reviewing from 0.5 and rejecting from 0.9
+	 *
+	 * @param auditLimit How many checks getAuditTrail() keeps. The oldest are dropped, 0 keeps none.
 	 */
-	function init(){
+	function init( numeric auditLimit = 1000 ){
+		if( arguments.auditLimit < 0 ){
+			throw( type : "InvalidArgument", message : "auditLimit cannot be negative, got [#arguments.auditLimit#]." )
+		}
+		variables.auditLimit      = arguments.auditLimit
+		variables.lockName        = "DecisionGuardAudit-#createUUID()#"
 		variables.name            = "DecisionGuardMiddleware"
 		variables.description     = "Checks agent input, tool calls and output with a decision model"
 		variables.auditTrail      = []
@@ -226,7 +239,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		if( variables.inputChecks.isEmpty() || !isNull( arguments.context.options?._resumeContext ) ){
 			return AiMiddlewareResult.continue()
 		}
-		var verdict = assess( "input", variables.inputChecks, arguments.context.input )
+		var verdict = assess( "input", variables.inputChecks, arguments.context.input, arguments.context )
 		if( verdict.action == "reject" ){
 			return AiMiddlewareResult.cancel( "The decision guard rejected this request" )
 		}
@@ -255,7 +268,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		if( len( userAsked ) ){
 			state[ "request" ] = userAsked
 		}
-		var verdict = assess( "tool", variables.toolChecks, state, toolName )
+		var verdict = assess( "tool", variables.toolChecks, state, arguments.context, toolName )
 		if( verdict.action == "reject" ){
 			return AiMiddlewareResult.reject( "The decision guard judged this call too risky" )
 		}
@@ -287,6 +300,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 			"toolResult",
 			variables.toolResultChecks,
 			{ "tool" : toolName, "arguments" : arguments.context.toolArgs ?: {}, "result" : text },
+			arguments.context,
 			toolName
 		)
 		// The tool already ran, so there is nothing to pause: both levels withhold the result
@@ -318,7 +332,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 				// Reasoning can leak what the answer does not: judge it with the answer
 				var reasoningKeys = [ "reasoning", "reasoning_content", "thinking" ].filter( key => choice.message.keyExists( key ) && isSimpleValue( choice.message[ key ] ?: "" ) )
 				var judged        = reasoningKeys.reduce( ( all, key ) => listAppend( all, choice.message[ key ] ?: "", char( 10 ) ), text )
-				if( len( judged ) && guardText( judged ) != judged ){
+				if( len( judged ) && guardText( judged, arguments.context ) != judged ){
 					choice.message.content = static.WITHHELD
 					for( var key in reasoningKeys ){
 						choice.message[ key ] = ""
@@ -334,7 +348,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 				var parts = candidate.content?.parts ?: []
 				var text  = parts.filter( part => part.keyExists( "text" ) ).map( part => part.text ).toList( char( 10 ) )
 				if( len( text ) ){
-					var guarded = guardText( text )
+					var guarded = guardText( text, arguments.context )
 					if( guarded != text ){
 						candidate.content.parts = [ { "text" : guarded } ]
 					}
@@ -348,7 +362,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		var text            = PromptSecurity::getResponseText( responseContext )
 		var reasoning       = PromptSecurity::getResponseReasoningParts( responseContext )
 		var judged = reasoning.reduce( ( all, part ) => listAppend( all, part, char( 10 ) ), text )
-		if( len( judged ) && guardText( judged ) != judged ){
+		if( len( judged ) && guardText( judged, arguments.context ) != judged ){
 			PromptSecurity::setResponseText( responseContext, static.WITHHELD )
 			PromptSecurity::setResponseReasoningParts( responseContext, reasoning.map( part => "" ) )
 		}
@@ -360,12 +374,13 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	/**
 	 * Check one piece of output. A finished answer cannot be paused, so review and reject both withhold it.
 	 *
-	 * @param text The model output
+	 * @param text    The model output
+	 * @param context The hook context
 	 *
 	 * @return The text, or a "Response withheld" notice
 	 */
-	private string function guardText( required string text ){
-		var verdict = assess( "output", variables.outputChecks, arguments.text )
+	private string function guardText( required string text, required struct context ){
+		var verdict = assess( "output", variables.outputChecks, arguments.text, arguments.context )
 		// There is no way to pause a finished answer, so both levels withhold it
 		return verdict.action == "allow" ? arguments.text : static.WITHHELD
 	}
@@ -442,11 +457,12 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 	 * @param stage    "input", "tool", "toolResult" or "output"
 	 * @param checks   The checks of the stage
 	 * @param state    The content to judge
+	 * @param context  The hook context, to say whose run this is
 	 * @param toolName The tool, for the tool stages
 	 *
 	 * @return The worst verdict, with action and reason. In shadow mode the action is always "allow".
 	 */
-	private struct function assess( required string stage, required array checks, required any state, string toolName = "" ){
+	private struct function assess( required string stage, required array checks, required any state, required struct context, string toolName = "" ){
 		var names     = arguments.checks.map( ( check, index ) => index == 1 ? "risk" : "risk#index#" )
 		var questions = [ : ]
 		arguments.checks.each( ( check, index ) => {
@@ -466,6 +482,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 			failure = e.message
 		}
 
+		var identity = identify( arguments.context )
 		var severity = { "allow" : 1, "review" : 2, "reject" : 3 }
 		var worst    = { "action" : "allow", "reason" : "" }
 		for( var i = 1; i <= arguments.checks.len(); i++ ){
@@ -482,6 +499,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 				"shadow"      : variables.isShadow,
 				"timestamp"   : now()
 			}
+			entry.append( identity )
 
 			try {
 				if( len( failure ) ){
@@ -506,7 +524,7 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 				writeLog( text: "#entry.reason#: #e.message#", type: "warning", log: "ai" )
 			}
 
-			variables.auditTrail.append( entry )
+			record( entry )
 			BoxAnnounce( "onAIDecisionGuard", duplicate( entry ) )
 
 			if( !len( worst.reason ) || severity[ entry.action ] > severity[ worst.action ] ){
@@ -515,6 +533,49 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		}
 
 		return variables.isShadow ? { "action" : "allow", "reason" : worst.reason } : worst
+	}
+
+	/**
+	 * Whose run a hook is part of. Agent hooks get the run directly, model and tool hooks through the request.
+	 *
+	 * @param context The hook context
+	 *
+	 * @return { agentName, runId, threadId, userId }, empty where unknown, such as a model used without an agent
+	 */
+	private struct function identify( required struct context ){
+		var chatRequest = arguments.context.chatRequest ?: javacast( "null", "" )
+		if( !isNull( chatRequest ) ){
+			return {
+				"agentName" : chatRequest.getAgentName(),
+				"runId"     : chatRequest.getRunId(),
+				"threadId"  : chatRequest.getThreadId(),
+				"userId"    : chatRequest.getUserId()
+			}
+		}
+		var agent = arguments.context.agent ?: javacast( "null", "" )
+		return {
+			"agentName" : isNull( agent ) ? "" : agent.getAgentName(),
+			"runId"     : arguments.context.runId ?: "",
+			"threadId"  : arguments.context.threadId ?: "",
+			"userId"    : arguments.context.userId ?: ""
+		}
+	}
+
+	/**
+	 * Keep a check in the audit trail, dropping the oldest beyond the limit
+	 *
+	 * @param entry The check
+	 */
+	private void function record( required struct entry ){
+		if( variables.auditLimit == 0 ){
+			return
+		}
+		lock name="#variables.lockName#" type="exclusive" timeout="10" {
+			variables.auditTrail.append( arguments.entry )
+			while( variables.auditTrail.len() > variables.auditLimit ){
+				variables.auditTrail.deleteAt( 1 )
+			}
+		}
 	}
 
 }

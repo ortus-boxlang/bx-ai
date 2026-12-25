@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐛 Fixed
 
+- **`DecisionGuardMiddleware` kept every check in memory.** `getAuditTrail()` now holds the newest 1,000, set with `auditLimit`.
+- Guard checks and `onAIDecisionGuard` now say whose run they belong to: `agentName`, `runId`, `threadId` and `userId`. Chat requests carry `runId` and `agentName`.
+- A suspended tool call keeps its `reason` in `pendingActions`.
 - **The output guards now read Claude and Bedrock structured output.** It arrives as the input of a forced tool call, so `OutputGuardMiddleware`, `LLMGuardMiddleware` and `DecisionGuardMiddleware` saw no text and let it through.
 - On BoxLang 1.20 and later a failed stream throws. On older versions it returned no chunks and no error.
 - `to()` no longer hands a step's API key, endpoint or headers to the rest of the pipeline, where they reached the next step's provider. A key passed to a pipeline run no longer reaches a decision step when the pipeline has a chat model.

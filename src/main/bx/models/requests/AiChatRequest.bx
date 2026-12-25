@@ -91,6 +91,11 @@ class extends="AiBaseRequest"{
 		variables.threadId          = options.threadId ?: "";
 		variables.cancellationToken = options.cancellationToken ?: null;
 
+		// The agent run behind this request, if any (see AiBaseRequest.runId)
+		var agentRun        = options._agentContext ?: {}
+		variables.runId     = agentRun.runId ?: ""
+		variables.agentName = isNull( agentRun.agent ) ? "" : agentRun.agent.getAgentName()
+
 		// Provider-specific options
 		variables.providerOptions = options.providerOptions ?: {};
 
