@@ -414,7 +414,7 @@ class extends="BaseAiMiddleware" {
 		// mode "web": nothing was presented anywhere yet — defer() only recorded intent.
 		if ( isNull( variables.gateway ) ) {
 			var pendingActions = pending.map( ( entry ) => {
-				return { toolName: entry.toolName, toolArgs: ( isStruct( entry.toolArgs ) ) ? entry.toolArgs : {} }
+				return { toolName: entry.toolName, toolArgs: ( isStruct( entry.toolArgs ) ) ? entry.toolArgs : {}, reason: entry.result.getData().reason ?: "" }
 			} )
 			return AiMiddlewareResult.suspend( { pendingActions: pendingActions } )
 		}
@@ -426,7 +426,8 @@ class extends="BaseAiMiddleware" {
 			return {
 				toolName    : entry.toolName,
 				toolArgs    : ( isStruct( entry.toolArgs ) ) ? entry.toolArgs : {},
-				suspensionID: entry.result.getData().suspensionID ?: ""
+				suspensionID: entry.result.getData().suspensionID ?: "",
+				reason      : entry.result.getData().reason ?: ""
 			}
 		} )
 		return AiMiddlewareResult.suspend( { pendingActions: pendingActions } )

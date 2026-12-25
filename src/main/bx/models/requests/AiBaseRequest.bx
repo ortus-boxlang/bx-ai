@@ -135,6 +135,17 @@ abstract class{
 	property name="threadId" type="string" default="";
 
 	/**
+	 * The agent run that made this request, empty when there is none. Middleware use it to say whose
+	 * call they saw. Only the names are kept, never the agent itself.
+	 */
+	property name="runId" type="string" default="";
+
+	/**
+	 * The agent of that run
+	 */
+	property name="agentName" type="string" default="";
+
+	/**
 	 * Optional CancellationToken for this request, threaded down from
 	 * AiAgent.run()/stream()'s `options.cancellationToken`. Any request type can carry one —
 	 * RunControlMiddleware reads it at beforeLLMCall/beforeToolCall to honour an external

@@ -196,6 +196,8 @@ agent = aiAgent( tools: tools, middleware: guard, checkpointer: aiMemory( "cache
 - A call to review suspends the run. Resume it with `agent.resume( "approve", threadId )`.
 - A check that fails or is refused is never an allow: it goes to review.
 - `shadow()` records without blocking. Read `getAuditTrail()` or listen to `onAIDecisionGuard`.
+- Each check says its `agentName`, `runId`, `threadId` and `userId`. The trail keeps the newest 1,000: `new DecisionGuardMiddleware( auditLimit: 1000 )`, 0 keeps none.
+- A suspended tool call has a `reason` in `pendingActions`, with the question and score. Show it only to people who may approve.
 - Limits: a suspended input cannot be resumed, and output is checked on non streaming calls only.
 - A `consensus()` with a member that fails or refuses goes to review, never allow.
 - The sender of an input and the model see a generic message. The score, question and any provider error are in the audit trail.

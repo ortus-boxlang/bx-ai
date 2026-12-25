@@ -716,6 +716,20 @@ class {
 	}
 
 	/**
+	 * The forced tool calls that carry a structured output in a Claude or Bedrock response
+	 *
+	 * @result The native response
+	 *
+	 * @return The blocks, or an empty array
+	 */
+	static array function getStructuredOutputBlocks( required struct result ){
+		if( !isArray( arguments.result.content ?: "" ) ){
+			return []
+		}
+		return arguments.result.content.filter( block -> isStruct( block ) && ( block.type ?: "" ) == "tool_use" && ( block.name ?: "" ) == "structured_output" )
+	}
+
+	/**
 	 * Read the assistant text from a middleware afterLLMCall context across all known
 	 * provider response shapes (OpenAI/compat, Claude, Gemini, Cohere) and streaming.
 	 * Returns "" for unknown shapes.
@@ -735,6 +749,12 @@ class {
 		// OpenAI / OpenAI-compatible
 		if( result.keyExists( "choices" ) && isArray( result.choices ) && result.choices.len() ){
 			return result.choices.first().message.content ?: ""
+		}
+		// Claude and Bedrock structured output is the input of a forced tool call, not text. When it
+		// is there it is the whole answer: the provider discards any text around it.
+		var structured = getStructuredOutputBlocks( result )
+		if( !structured.isEmpty() ){
+			return jsonSerialize( structured.first().input ?: {} )
 		}
 		// Claude: content[] typed blocks → ALL text blocks, joined.
 		// Reading only the first block let a secret in a later block bypass the guard entirely:
@@ -802,6 +822,13 @@ class {
 		// into the response. Collapse into the first text block and drop the rest. Removing them
 		// rather than blanking keeps the array valid for the tool-call path, which re-sends this
 		// same content[] to the provider as the assistant turn (empty text blocks are rejected).
+		var structured = getStructuredOutputBlocks( result )
+		if( !structured.isEmpty() ){
+			// A rewrite that is no longer a JSON object withholds the whole output
+			var input = isJSON( arguments.text ) ? jsonDeserialize( arguments.text ) : ""
+			structured.first().input = isStruct( input ) ? input : ( len( arguments.text ) ? { "withheld" : arguments.text } : {} )
+			return true
+		}
 		if( result.keyExists( "content" ) && isArray( result.content ) ){
 			var textIndexes = []
 			for( var i = 1; i <= result.content.len(); i++ ){
