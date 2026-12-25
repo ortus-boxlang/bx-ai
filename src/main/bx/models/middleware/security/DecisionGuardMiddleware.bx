@@ -347,18 +347,10 @@ class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
 		var responseContext = { "result" : result }
 		var text            = PromptSecurity::getResponseText( responseContext )
 		var reasoning       = PromptSecurity::getResponseReasoningParts( responseContext )
-		// Claude returns structured output as the input of a forced tool call, not as text
-		var structured = isArray( result.content ?: "" )
-			? result.content.filter( block => isStruct( block ) && ( block.type ?: "" ) == "tool_use" && ( block.name ?: "" ) == "structured_output" )
-			: []
-		var answer = structured.reduce( ( all, block ) => listAppend( all, jsonSerialize( block.input ?: {} ), char( 10 ) ), text )
-		var judged = reasoning.reduce( ( all, part ) => listAppend( all, part, char( 10 ) ), answer )
+		var judged = reasoning.reduce( ( all, part ) => listAppend( all, part, char( 10 ) ), text )
 		if( len( judged ) && guardText( judged ) != judged ){
 			PromptSecurity::setResponseText( responseContext, static.WITHHELD )
 			PromptSecurity::setResponseReasoningParts( responseContext, reasoning.map( part => "" ) )
-			for( var block in structured ){
-				block.input = { "withheld" : static.WITHHELD }
-			}
 		}
 		return result
 	}
