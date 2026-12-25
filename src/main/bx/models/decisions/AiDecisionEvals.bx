@@ -34,6 +34,11 @@ class {
 	property name="cutoff" type="numeric" default=0.5;
 
 	/**
+	 * The yes/no thresholds to compare. Empty compares none.
+	 */
+	property name="compared" type="array";
+
+	/**
 	 * Create an evaluation run
 	 *
 	 * @param decision The decision to measure
@@ -43,6 +48,7 @@ class {
 		variables.decision = arguments.decision
 		variables.samples  = arguments.samples
 		variables.cutoff   = 0.5
+		variables.compared = []
 		return this
 	}
 
@@ -59,15 +65,41 @@ class {
 	}
 
 	/**
-	 * Run every sample and compare the answers with the expected ones
+	 * Compare several thresholds on the yes/no questions, from the same answers
 	 *
-	 * @return { total, correct, accuracy, questions : { name : { total, correct, accuracy, falsePositives, falseNegatives } }, failures : [] }
+	 * @param values Numbers from 0 to 1
+	 *
+	 * @return This evaluation, for chaining
+	 *
+	 * @throws InvalidArgument for anything outside 0 to 1
+	 */
+	function thresholds( required array values ){
+		if( arguments.values.isEmpty() || arguments.values.some( value => !isNumeric( value ) || value < 0 || value > 1 ) ){
+			throw( type: "InvalidArgument", message: "thresholds() takes numbers from 0 to 1." )
+		}
+		variables.compared = arguments.values
+		return this
+	}
+
+	/**
+	 * Run every sample, in parallel, and compare the answers with the expected ones. A sample that
+	 * fails is listed in errors and left out of the counts. With thresholds(), each yes/no question
+	 * also has thresholds : [ { threshold, total, correct, accuracy, falsePositives, falseNegatives } ]
+	 * and bestThreshold, the most accurate one. A tie goes to the one closest to 0.5.
+	 *
+	 * @return { total, correct, accuracy, questions : { name : { total, correct, accuracy, falsePositives, falseNegatives } }, failures : [], errors : [ { input, error } ] }
 	 */
 	struct function report(){
-		var summary = { "total" : 0, "correct" : 0, "accuracy" : 0, "questions" : {}, "failures" : [] }
+		var summary = { "total" : 0, "correct" : 0, "accuracy" : 0, "questions" : {}, "failures" : [], "errors" : [] }
+		var settled = variables.decision.runSettled( variables.samples.map( sample => sample.input ) )
 
-		for( var sample in variables.samples ){
-			var result = variables.decision.run( sample.input )
+		for( var i = 1; i <= variables.samples.len(); i++ ){
+			var sample = variables.samples[ i ]
+			if( settled[ i ].keyExists( "error" ) ){
+				summary.errors.append( { "input" : sample.input, "error" : settled[ i ].error } )
+				continue
+			}
+			var result = settled[ i ].response
 
 			for( var questionName in sample.expected ){
 				var name     = questionName.toString()
@@ -105,11 +137,66 @@ class {
 					summary.failures.append( { "input" : sample.input, "question" : name, "expected" : expected, "actual" : actual } )
 				}
 				tally.accuracy = tally.correct / tally.total
+
+				if( !variables.compared.isEmpty() && isBoolean( expected ) && ( !result.isAnswered( name ) || result.getAnswer( name ).type == "boolean" ) ){
+					scoreThresholds( tally, result, name, expected )
+				}
 			}
 		}
 
 		summary.accuracy = summary.total ? summary.correct / summary.total : 0
+		for( var questionName in summary.questions ){
+			var question = summary.questions[ questionName ]
+			if( question.keyExists( "thresholds" ) ){
+				question.bestThreshold = mostAccurate( question.thresholds )
+			}
+		}
 		return summary
+	}
+
+	/**
+	 * Count one yes/no answer at every compared threshold
+	 *
+	 * @param tally    The tally of the question
+	 * @param result   The response
+	 * @param name     The question
+	 * @param expected The right answer
+	 */
+	private void function scoreThresholds( required struct tally, required any result, required string name, required boolean expected ){
+		if( !arguments.tally.keyExists( "thresholds" ) ){
+			arguments.tally.thresholds = variables.compared.map( value => ( {
+				"threshold" : value, "total" : 0, "correct" : 0, "accuracy" : 0, "falsePositives" : 0, "falseNegatives" : 0
+			} ) )
+		}
+		for( var row in arguments.tally.thresholds ){
+			row.total++
+			if( arguments.result.isAnswered( arguments.name ) ){
+				var actual = arguments.result.isYes( arguments.name, row.threshold )
+				if( actual == arguments.expected ){
+					row.correct++
+				} else {
+					row[ actual ? "falsePositives" : "falseNegatives" ]++
+				}
+			}
+			row.accuracy = row.correct / row.total
+		}
+	}
+
+	/**
+	 * The most accurate threshold, the one closest to 0.5 on a tie
+	 *
+	 * @param rows The measured thresholds
+	 *
+	 * @return The threshold
+	 */
+	private numeric function mostAccurate( required array rows ){
+		var winner = arguments.rows.first()
+		for( var row in arguments.rows ){
+			if( row.accuracy > winner.accuracy || ( row.accuracy == winner.accuracy && abs( row.threshold - 0.5 ) < abs( winner.threshold - 0.5 ) ) ){
+				winner = row
+			}
+		}
+		return winner.threshold
 	}
 
 }

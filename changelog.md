@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fallback()`, `consensus()`, `cacheFor()`, `branch()`, `filter()`, `rank()`, `pick()`, `selectTools()` and `evals()` on a decision.
 - `DecisionGuardMiddleware` checks agent input, tool calls, tool results and output, with several checks per stage, per check thresholds, human review, shadow mode and an audit trail. Tool call checks also see what the user asked for.
 - Images in decisions with `image()` on Perplexity, OpenRouter, Cloudflare and TypeSafe (beta), besides OpenAI and Novita. `image()` returns a copy of the decision, so a reused decision does not collect images; a decision set uses `addImage()` in `configure()`.
+- `evals()` compares several yes/no `thresholds()` from the same calls and names the `bestThreshold`, runs samples in parallel, and lists failed samples in `errors` without stopping.
 - `escalateTo()` asks a second provider about the answers the first one was unsure of. `getTrace()` and the `provider` and `model` on each answer say who answered what, also after `fallback()` and `consensus()`, and in the guard audit trail.
 - `concurrency()` limits how many items `filter()`, `rank()` and `selectTools()` judge at once (default 10).
 - Decision requests retry a 429 or 503 on BoxLang 1.20+, honoring `Retry-After`. `retries()` changes the count (default 3).
