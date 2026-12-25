@@ -963,6 +963,66 @@ class extends="bxModules.bxai.models.runnables.AiBaseRunnable" {
 	}
 
 	/**
+	 * One decision per input, in parallel, keeping going when some fail. Used by evals().
+	 * An error that every input would hit (a bad question, a provider without decisions) is thrown.
+	 *
+	 * @param inputs The content to judge, one decision each
+	 *
+	 * @return For each input, in order: { response } or { error }
+	 *
+	 * @throws InvalidArgument or UnsupportedCapability
+	 */
+	array function runSettled( required array inputs ){
+		var params_  = getMergedParams()
+		var options_ = getMergedOptions()
+		var settled  = []
+		var next     = 1
+
+		// On this thread until one succeeds, so the classes are loaded before anything runs in parallel
+		for( ; next <= arguments.inputs.len(); next++ ){
+			try {
+				settled.append( { "response" : decideWith( variables.questions, arguments.inputs[ next ], params_, options_ ) } )
+				next++
+				break
+			} catch( any e ){
+				settled.append( failedInput( e ) )
+			}
+		}
+
+		if( next > arguments.inputs.len() ){
+			return settled
+		}
+
+		var permits = createObject( "java", "java.util.concurrent.Semaphore" ).init( concurrencyLimit( params_, options_ ) )
+		var futures = []
+		for( var i = next; i <= arguments.inputs.len(); i++ ){
+			futures.append( decideLater( variables.questions, arguments.inputs[ i ], params_, options_, permits ) )
+		}
+		for( var future in futures ){
+			try {
+				settled.append( { "response" : future.get() } )
+			} catch( any e ){
+				settled.append( failedInput( unwrapAsync( e ) ) )
+			}
+		}
+		return settled
+	}
+
+	/**
+	 * The entry of an input that could not be judged
+	 *
+	 * @param error What was thrown
+	 *
+	 * @return { error }, unless every input would fail the same way
+	 */
+	private struct function failedInput( required any error ){
+		if( listFindNoCase( "InvalidArgument,UnsupportedCapability", arguments.error.type ?: "" ) ){
+			throw( object: arguments.error )
+		}
+		return { "error" : arguments.error.message ?: arguments.error.getMessage() }
+	}
+
+	/**
 	 * One decision per item, in parallel
 	 *
 	 * @param items     The content to judge, one decision each

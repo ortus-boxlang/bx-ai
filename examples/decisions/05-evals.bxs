@@ -19,7 +19,10 @@ samples = [
 	{ input : "We would like to discuss your support offer", expected : { isSpam : false } }
 ]
 
-for ( cutoff in [ 0.5, 0.8 ] ) {
-	report = spamCheck.evals( samples ).threshold( cutoff ).report()
-	println( "Threshold #cutoff#: accuracy #numberFormat( report.accuracy, '0.00' )#, false positives #report.questions.isSpam.falsePositives#" )
+// One call per sample, whatever the number of thresholds
+report = spamCheck.evals( samples ).thresholds( [ 0.5, 0.8 ] ).report()
+
+for ( row in report.questions.isSpam.thresholds ) {
+	println( "Threshold #row.threshold#: accuracy #numberFormat( row.accuracy, '0.00' )#, false positives #row.falsePositives#" )
 }
+println( "Best threshold: #report.questions.isSpam.bestThreshold#, failed samples: #report.errors.len()#" )

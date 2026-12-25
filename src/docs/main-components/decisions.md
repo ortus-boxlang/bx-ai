@@ -156,12 +156,19 @@ check.branch( "How complex is this?", {
 report = aiDecide( new ContactTriage() ).evals( [
     { input: "Buy followers now", expected: { isSpam: true } },
     { input: "Can I get a quote?", expected: { isSpam: false, intent: "sales" } }
-] ).threshold( 0.7 ).report()
+] ).thresholds( [ 0.5, 0.7, 0.9 ] ).report()
 
-report.accuracy
-report.questions.isSpam.falsePositives
-report.failures
+report.accuracy                            // at threshold(), 0.5 by default
+report.questions.isSpam.bestThreshold
+report.questions.isSpam.thresholds         // [ { threshold, accuracy, falsePositives, falseNegatives, ... } ]
+report.failures                            // wrong answers
+report.errors                              // samples that could not be judged
 ```
+
+- A sample is `{ input, expected : { questionName : value } }`: `true` or `false` for yes/no, the option for a choice, the level number for a score. Label them yourself, not with the model you are measuring.
+- Each sample is one call, however many thresholds you compare. Samples run in parallel up to `concurrency()`.
+- A failed sample goes to `errors` and is left out of the counts, so check it before trusting `accuracy`. A bad question or a provider without decisions still throws.
+- A tie for `bestThreshold` goes to the one closest to 0.5.
 
 ## Guarding agents
 
