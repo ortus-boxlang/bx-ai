@@ -1,0 +1,24 @@
+/**
+ * Decisions: second opinions and who answered (3.9.0)
+ *
+ * escalateTo() asks a second provider only about the answers the first one was unsure of.
+ */
+provider = server.system.environment.DECISION_PROVIDER ?: "mock"
+second   = server.system.environment.ESCALATION_PROVIDER ?: "mock"
+
+triage = aiDecide()
+	.provider( provider, { providerOptions : { mockAnswers : { isSpam : 0.55, isLead : 0.97 } } } )
+	.yesNo( "isSpam", "Is this spam?" )
+	.yesNo( "isLead", "Is this a sales lead?" )
+	// The model override lets the mock escalate to itself. With two real providers, leave it out.
+	.escalateTo( second, { between : [ 0.3, 0.7 ] }, { model : second == "mock" ? "bigger" : "", providerOptions : { mockAnswers : { isSpam : 0.04 } } } )
+
+result = triage.run( "Hi, can we get a quote for 20 licenses?" )
+
+println( "Asked again: #result.getEscalated().toList()#" )
+
+for ( name in [ "isSpam", "isLead" ] ) {
+	for ( attempt in result.getTrace( name ) ) {
+		println( "#name#: #attempt.provider# #attempt.model# #attempt.probability# used=#attempt.used#" )
+	}
+}
