@@ -157,7 +157,18 @@ abstract class implements="ITool" {
 		// --- Invoke the tool ---
 		// -------------------------------------------------------------------------------------------
 		var startTime = getTickCount()
-		var results   = doInvoke( arguments.args, arguments.chatRequest )
+		try {
+			var results = doInvoke( arguments.args, arguments.chatRequest )
+		} catch ( any e ) {
+			BoxAnnounce( "onAIToolError", {
+				tool          : this,
+				name          : variables.name,
+				errorType     : e.type,
+				ms            : getTickCount() - startTime,
+				chatRequest   : arguments.chatRequest
+			} )
+			rethrow;
+		}
 		var execTime  = getTickCount() - startTime
 
 		// -------------------------------------------------------------------------------------------
