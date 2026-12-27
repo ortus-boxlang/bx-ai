@@ -390,6 +390,7 @@ class {
 			// Agent Events
 			"beforeAIAgentRun",
 			"afterAIAgentRun",
+			"onAIAgentRunEnd",
 			"onAIAgentCreate",
 			"onAIAgentRunCancel",
 			"onAIAgentRunSteer",
@@ -427,6 +428,7 @@ class {
 			// Tool Events
 			"beforeAIToolExecute",
 			"afterAIToolExecute",
+			"onAIToolError",
 			"onAIToolCreate",
 
 			// Component Creation Events

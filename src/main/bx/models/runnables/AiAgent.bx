@@ -295,12 +295,40 @@ class extends="AiBaseRunnable" {
 	 * @return The agent's response (format depends on returnFormat option)
 	 */
 	public any function run( any input = "", struct params = {}, struct options = {} ) {
+		var runState = startRunState( arguments.options )
+		try {
+			var response = executeRun( arguments.input, arguments.params, runState.options, runState.runId, runState.parentRunId )
+			runState.status = statusOf( isNull( response ) ? "" : response )
+			return response
+		} catch ( any e ) {
+			runState.status    = "error"
+			runState.errorType = e.type
+			rethrow;
+		} finally {
+			announceRunEnd( runState )
+		}
+	}
+
+	/**
+	 * One run of the agent, behind run()
+	 *
+	 * @input The task or question
+	 * @params Runtime parameters
+	 * @options Runtime options, always with a threadId
+	 * @runId The id of this run
+	 * @parentRunId The run that delegated to this one, empty for none
+	 */
+	private any function executeRun(
+		required any input,
+		required struct params,
+		required struct options,
+		required string runId,
+		required string parentRunId
+	) {
 		// Resolve per-call thread, user, and conversation identifiers
 		var threadId       = arguments.options.threadId ?: variables.options.threadId ?: createUUID()
 		var userId         = arguments.options.userId ?: variables.options.userId ?: ""
 		var conversationId = arguments.options.conversationId ?: variables.options.conversationId ?: ""
-		// unique ID for this specific run, useful for logging and correlation
-		var runId 		= "#getAgentName().slugify()#-#createUUID()#"
 
 		// -------------------------------------------------------------------------------------------
 		// --- Prep Message Context ---
@@ -337,7 +365,8 @@ class extends="AiBaseRunnable" {
 		effectiveOptions.threadId = threadId
 		// Create the agent context of execution
 		var agentContext = {
-			runId			: runId,
+			runId			: arguments.runId,
+			parentRunId		: arguments.parentRunId,
 			agent    		: this,
 			input    		: arguments.input,
 			messages 		: messages,
@@ -385,6 +414,7 @@ class extends="AiBaseRunnable" {
 				variables.checkpointer?.saveState(
 					threadId,
 					{
+						runId       : arguments.runId,
 						input       : arguments.input,
 						messages    : messages,
 						params      : effectiveParams,
@@ -431,6 +461,40 @@ class extends="AiBaseRunnable" {
 		struct params = {},
 		struct options = {}
 	) {
+		var runState = startRunState( arguments.options )
+		try {
+			runState.status = statusOf(
+				executeStream( arguments.onChunk, arguments.input, arguments.params, runState.options, runState.runId, runState.parentRunId )
+			)
+		} catch ( any e ) {
+			runState.status    = "error"
+			runState.errorType = e.type
+			rethrow;
+		} finally {
+			announceRunEnd( runState )
+		}
+	}
+
+	/**
+	 * One streamed run of the agent, behind stream()
+	 *
+	 * @onChunk Callback for each chunk
+	 * @input The task or question
+	 * @params Runtime parameters
+	 * @options Runtime options, always with a threadId
+	 * @runId The id of this run
+	 * @parentRunId The run that delegated to this one, empty for none
+	 *
+	 * @return The terminal middleware result that stopped the run, or an empty string
+	 */
+	private any function executeStream(
+		required function onChunk,
+		required any input,
+		required struct params,
+		required struct options,
+		required string runId,
+		required string parentRunId
+	) {
 		// Resolve per-call thread, user, and conversation identifiers
 		var threadId       = arguments.options.threadId ?: variables.options.threadId ?: createUUID()
 		var userId         = arguments.options.userId ?: variables.options.userId ?: ""
@@ -469,6 +533,8 @@ class extends="AiBaseRunnable" {
 		effectiveOptions.threadId = threadId
 		// Fire beforeAgentRun middleware (inbound)
 		var agentContext = {
+			runId    : arguments.runId,
+			parentRunId : arguments.parentRunId,
 			agent    : this,
 			input    : arguments.input,
 			messages : messages,
@@ -483,7 +549,7 @@ class extends="AiBaseRunnable" {
 		// Fire the middleware
 		var streamMiddlewareResult = fireAgentHook( "beforeAgentRun", agentContext )
 		if ( streamMiddlewareResult.isTerminal() ) {
-			return
+			return streamMiddlewareResult
 		}
 
 		// Pass agent middleware to model
@@ -553,6 +619,7 @@ class extends="AiBaseRunnable" {
 				variables.checkpointer?.saveState(
 					threadId,
 					{
+						runId       : arguments.runId,
 						input       : arguments.input,
 						messages    : messages,
 						params      : effectiveParams,
@@ -562,7 +629,7 @@ class extends="AiBaseRunnable" {
 					variables.checkpointTTL
 				)
 			}
-			return
+			return terminalStreamResult
 		}
 
 		// -------------------------------------------------------------------------------------------
@@ -581,6 +648,66 @@ class extends="AiBaseRunnable" {
 		// --- Announce after execution (global event) ---
 		// -------------------------------------------------------------------------------------------
 		BoxAnnounce( "afterAIAgentRun", agentContext )
+		return ""
+	}
+
+	/**
+	 * ---------------------------------------------------------------------------------------------------------
+	 * Run State Methods
+	 * ---------------------------------------------------------------------------------------------------------
+	 */
+
+	/**
+	 * What one run is known by. A resumed run keeps the id it was suspended with.
+	 *
+	 * @options The options the caller gave
+	 *
+	 * @return { runId, parentRunId, threadId, userId, status, errorType, started, options }
+	 */
+	private struct function startRunState( required struct options ) {
+		var threadId = arguments.options.threadId ?: variables.options.threadId ?: createUUID()
+		return {
+			runId       : arguments.options._resumeContext.runId ?: "#getAgentName().slugify()#-#createUUID()#",
+			parentRunId : arguments.options.parentRunId ?: "",
+			threadId    : threadId,
+			userId      : arguments.options.userId ?: variables.options.userId ?: "",
+			status      : "ok",
+			errorType   : "",
+			started     : getTickCount(),
+			// a copy, so the thread id never lands in the caller's struct
+			options     : structCopy( arguments.options ).append( { threadId : threadId } )
+		}
+	}
+
+	/**
+	 * @result What a run produced
+	 *
+	 * @return "waiting" when it stopped for a person, "stopped" when middleware ended it, otherwise "ok"
+	 */
+	private string function statusOf( required any result ) {
+		if ( isObject( arguments.result ) && arguments.result instanceof "AiMiddlewareResult" && arguments.result.isTerminal() ) {
+			return arguments.result.isSuspended() ? "waiting" : "stopped"
+		}
+		return "ok"
+	}
+
+	/**
+	 * Announce that a run is over, however it ended
+	 *
+	 * @runState See startRunState()
+	 */
+	private void function announceRunEnd( required struct runState ) {
+		BoxAnnounce( "onAIAgentRunEnd", {
+			runId       : arguments.runState.runId,
+			parentRunId : arguments.runState.parentRunId,
+			agent       : this,
+			agentName   : getAgentName(),
+			threadId    : arguments.runState.threadId,
+			userId      : arguments.runState.userId,
+			status      : arguments.runState.status,
+			errorType   : arguments.runState.errorType,
+			ms          : getTickCount() - arguments.runState.started
+		} )
 	}
 
 	/**
@@ -1755,6 +1882,9 @@ class extends="AiBaseRunnable" {
 					}
 					if ( len( parentRequest.getConversationId() ) ) {
 						scope.conversationId = parentRequest.getConversationId()
+					}
+					if ( len( parentRequest.getRunId() ) ) {
+						scope.parentRunId = parentRequest.getRunId()
 					}
 				}
 				// Invoke the sub-agent with the task

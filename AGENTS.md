@@ -202,7 +202,8 @@ Module defines **53 custom interception points** in [ModuleConfig.bx](src/main/b
 
 **Agent Events** (3):
 
-- `beforeAIAgentRun`, `afterAIAgentRun` - Agent execution lifecycle
+- `beforeAIAgentRun`, `afterAIAgentRun` - Agent execution lifecycle (successful runs only)
+- `onAIAgentRunEnd` - A run ended however it ended: `status` ok, waiting, stopped or error, `ms`, `runId`, `parentRunId`
 - `onAIAgentCreate` - Agent instantiation
 
 **Model & Provider Events** (5):
@@ -229,6 +230,7 @@ Module defines **53 custom interception points** in [ModuleConfig.bx](src/main/b
 **Tool Events** (3):
 
 - `beforeAIToolExecute`, `afterAIToolExecute` - Tool invocation
+- `onAIToolError` - A tool threw
 - `onAIToolCreate` - Tool registration
 
 **Component Creation Events** (4):
