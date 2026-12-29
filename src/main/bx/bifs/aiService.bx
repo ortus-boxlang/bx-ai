@@ -133,6 +133,9 @@ class {
 			case "mock":
 				targetClass = "bxModules.bxai.models.providers.MockService"
 				break
+			case "novita":
+				targetClass = "bxModules.bxai.models.providers.NovitaService"
+				break
 			case "ollama":
 				targetClass = "bxModules.bxai.models.providers.OllamaService"
 				break
@@ -147,6 +150,9 @@ class {
 				break
 			case "perplexity":
 				targetClass = "bxModules.bxai.models.providers.PerplexityService"
+				break
+			case "typesafe":
+				targetClass = "bxModules.bxai.models.providers.TypeSafeService"
 				break
             case "voyage":
                 targetClass = "bxModules.bxai.models.providers.VoyageService"

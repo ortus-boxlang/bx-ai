@@ -13,6 +13,7 @@
  * governing permissions and limitations under the License.
  * ----------------------------------------------------------------------------------
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.providers.capabilities.IAiImageService;
 import bxModules.bxai.models.providers.capabilities.IAiSpeechService;
@@ -126,6 +127,11 @@ class extends="OpenAIService" implements="IAiChatService, IAiImageService, IAiSp
 			result  = "speechResult"
 			charset = "utf-8"
 			timeout = arguments.speechRequest.getTimeout()
+			retry         = retriesFor( arguments.speechRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
 			bx:httpParam type="header" name="Authorization" value="Bearer #arguments.speechRequest.getApiKey()#";

@@ -13,6 +13,7 @@
  * governing permissions and limitations under the License.
  * ----------------------------------------------------------------------------------
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.util.SchemaBuilder;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.providers.capabilities.IAiEmbeddingsService;
@@ -373,7 +374,7 @@ class extends="OpenAiService" implements="IAiChatService, IAiEmbeddingsService" 
 		}
 
 		// Build HTTP request with fluent API
-		var httpRequest = http( arguments.chatUrl )
+		var httpRequest = HttpRetry::apply( http( arguments.chatUrl ), "POST", retriesFor() )
 			.method( "POST" )
 			.charset( "utf-8" )
 			.timeout( arguments.chatRequest.getTimeout() )

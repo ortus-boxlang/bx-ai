@@ -34,6 +34,7 @@
  * @see https://docs.docker.com/ai/model-runner/
  * @see https://docs.docker.com/ai/model-runner/api-reference/
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.providers.capabilities.IAiEmbeddingsService;
 
@@ -207,6 +208,11 @@ class extends = "OpenAICompatibleService" implements="IAiChatService, IAiEmbeddi
 				result  = "modelsResult"
 				charset = "utf-8"
 				timeout = 10
+				retry         = retriesFor()
+				retryDelay    = 1
+				retryBackoff  = "exponential"
+				retryMaxDelay = HttpRetry::MAX_DELAY
+				retryOn       = HttpRetry::statusesFor( "GET" )
 			{}
 
 			if ( ( modelsResult.statusCode == 200 || modelsResult.statusCode == "200 OK" ) && modelsResult.keyExists( "filecontent" ) && len( modelsResult.filecontent ) ) {
@@ -248,6 +254,11 @@ class extends = "OpenAICompatibleService" implements="IAiChatService, IAiEmbeddi
 				result  = "pullResult"
 				charset = "utf-8"
 				timeout = 300  // 5 minutes for model download
+				retry         = retriesFor()
+				retryDelay    = 1
+				retryBackoff  = "exponential"
+				retryMaxDelay = HttpRetry::MAX_DELAY
+				retryOn       = HttpRetry::statusesFor( "POST" )
 			{
 				bx:httpParam type="header" name="content-type" value="application/json";
 				bx:httpParam type="body" value=jsonSerialize({ "model": arguments.model });
@@ -299,6 +310,11 @@ class extends = "OpenAICompatibleService" implements="IAiChatService, IAiEmbeddi
 				result  = "modelResult"
 				charset = "utf-8"
 				timeout = 10
+				retry         = retriesFor()
+				retryDelay    = 1
+				retryBackoff  = "exponential"
+				retryMaxDelay = HttpRetry::MAX_DELAY
+				retryOn       = HttpRetry::statusesFor( "GET" )
 			{}
 
 			if ( ( modelResult.statusCode == 200 || modelResult.statusCode == "200 OK" ) && modelResult.keyExists( "filecontent" ) && len( modelResult.filecontent ) ) {

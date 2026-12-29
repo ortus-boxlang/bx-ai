@@ -13,6 +13,7 @@
  * governing permissions and limitations under the License.
  * ----------------------------------------------------------------------------------
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.util.SchemaBuilder;
 import bxModules.bxai.models.middleware.AiMiddlewareResult;
@@ -112,7 +113,7 @@ class extends="BaseService" implements="IAiChatService" {
 		var thisChatRequest = arguments.chatRequest;
 
 		var allMessages = arguments.chatRequest.getMessages();
-		var apiMessages = allMessages.filter( m => ( m.role ?: "" ) != "system" );
+		var apiMessages = toClaudeMessages( allMessages );
 		var systemMessages = allMessages
 			.filter( m => ( m.role ?: "" ) == "system" )
 			.map( m => toString( m.content ?: "" ) )
@@ -169,7 +170,7 @@ class extends="BaseService" implements="IAiChatService" {
 			return
 		}
 
-		var httpRequest = http( getChatURL() )
+		var httpRequest = HttpRetry::apply( http( getChatURL() ), "POST", retriesFor( arguments.chatRequest ) )
 			.method( "POST" )
 			.charset( "utf-8" )
 			.timeout( arguments.chatRequest.getTimeout() )
@@ -474,7 +475,8 @@ class extends="BaseService" implements="IAiChatService" {
 						return {
 							toolName    : entry.toolName,
 							toolArgs    : ( isStruct( entry.toolArgs ) ) ? entry.toolArgs : {},
-							suspensionID: data.suspensionID ?: ""
+							suspensionID: data.suspensionID ?: "",
+							reason      : data.reason ?: ""
 						}
 					} )
 					batchResult = AiMiddlewareResult.suspend( { pendingActions: pendingActions } )
@@ -650,7 +652,7 @@ class extends="BaseService" implements="IAiChatService" {
 		// Build the packet according to Claude's API requirements
 		// https://docs.anthropic.com/en/api/messages#body-messages
 		var allMessages = arguments.chatRequest.getMessages();
-		var apiMessages = allMessages.filter( m => ( m.role ?: "" ) != "system" );
+		var apiMessages = toClaudeMessages( allMessages );
 		var systemMessages = allMessages
 			.filter( m => ( m.role ?: "" ) == "system" )
 			.map( m => toString( m.content ?: "" ) )
@@ -699,29 +701,15 @@ class extends="BaseService" implements="IAiChatService" {
 		var result = arguments.chatRequest.fireWrapMiddleware(
 			hook         : "wrapLLMCall",
 			context      : llmContext,
-			innerFunction: () => sendChatRequest( capturedChatRequest, capturedDataPacket )
+			// Thinking is attached inside the call, so wrapLLMCall middleware can judge it
+			innerFunction: () => attachThinking( sendChatRequest( capturedChatRequest, capturedDataPacket ) )
 		)
 
-		// Surface the model's thinking on the standard `reasoning` key BEFORE afterLLMCall runs,
-		// so an OutputGuard can inspect and scrub it — attaching it further down (just before the
-		// returnFormat switch, where this used to live) meant reasoning reached the caller having
-		// never been scanned. Claude's sync `raw` format returns Anthropic's own native envelope
-		// (pre-existing behavior, not an OpenAI `choices[]` shape), so reasoning is attached at the
-		// top level here; the streaming path uses the normalized `delta.reasoning` like everyone
-		// else. Never merged into `content` — that is the answer, and what memory keeps.
-		//
-		// The native `thinking` blocks are deliberately left untouched: they must be echoed back to
-		// Anthropic complete and unmodified within a tool-use turn, so this derived string is the
-		// only copy a guard may rewrite.
-		var nativeReasoning = ""
-		if( isStruct( result ) && result.keyExists( "content" ) && isArray( result.content ) ){
-			var thinkingBlocks = result.content.filter( block -> ( block?.type ?: "" ) == "thinking" )
-			if( thinkingBlocks.len() ){
-				nativeReasoning = thinkingBlocks
-					.map( block -> block.thinking ?: "" )
-					.toList( "" )
-				result[ "reasoning" ] = nativeReasoning
-			}
+		// The thinking as it arrived, to tell later whether a guard rewrote the derived `reasoning`.
+		// Also attaches it for a response that a middleware supplied instead of calling Claude.
+		var nativeReasoning = thinkingText( result )
+		if( len( nativeReasoning ) && !result.keyExists( "reasoning" ) ){
+			result[ "reasoning" ] = nativeReasoning
 		}
 
 		// -------------------------------------------------------------------------------------------
@@ -896,7 +884,8 @@ class extends="BaseService" implements="IAiChatService" {
 						return {
 							toolName    : entry.toolName,
 							toolArgs    : ( isStruct( entry.toolArgs ) ) ? entry.toolArgs : {},
-							suspensionID: data.suspensionID ?: ""
+							suspensionID: data.suspensionID ?: "",
+							reason      : data.reason ?: ""
 						}
 					} )
 					batchResult = AiMiddlewareResult.suspend( { pendingActions: pendingActions } )
@@ -996,6 +985,40 @@ class extends="BaseService" implements="IAiChatService" {
 	}
 
 	/**
+	 * The text of the thinking blocks of a native response
+	 *
+	 * @result The native envelope
+	 *
+	 * @return The thinking, or empty when there is none
+	 */
+	private string function thinkingText( required any result ){
+		if( !isStruct( arguments.result ) || !isArray( arguments.result.content ?: "" ) ){
+			return ""
+		}
+		return arguments.result.content
+			.filter( block -> ( block?.type ?: "" ) == "thinking" )
+			.map( block -> block.thinking ?: "" )
+			.toList( "" )
+	}
+
+	/**
+	 * Surface the model's thinking on the standard `reasoning` key, so middleware can inspect and
+	 * scrub it. Never merged into `content`, and the native `thinking` blocks stay untouched:
+	 * Anthropic requires them echoed back unmodified within a tool-use turn.
+	 *
+	 * @result The native envelope
+	 *
+	 * @return The same envelope
+	 */
+	private any function attachThinking( required any result ){
+		var thinking = thinkingText( arguments.result )
+		if( len( thinking ) ){
+			arguments.result[ "reasoning" ] = thinking
+		}
+		return arguments.result
+	}
+
+	/**
 	 * Inject a forced structured-output tool into the Claude request packet.
 	 *
 	 * Exposes the request's structured-output schema as the synthetic tool's input_schema
@@ -1022,6 +1045,23 @@ class extends="BaseService" implements="IAiChatService" {
 			"type" : "tool",
 			"name" : static.STRUCTURED_OUTPUT_TOOL
 		};
+	}
+
+	/**
+	 * Map the conversation onto Claude's `messages` array: system messages are dropped (they go in the
+	 * top level `system` field) and every other message keeps only `role` and `content`, the two fields
+	 * the Messages API accepts. Anything else is rejected with `messages.N.<key>: Extra inputs are not
+	 * permitted`, and the memories store a `timestamp` on every message, so without this any agent with
+	 * memory failed from its second turn on.
+	 *
+	 * @messages The chat request messages
+	 *
+	 * @return The messages to send to Claude
+	 */
+	private array function toClaudeMessages( required array messages ) {
+		return arguments.messages
+			.filter( m => ( m.role ?: "" ) != "system" )
+			.map( m => isStruct( m ) ? { "role": m.role ?: "", "content": m.content ?: "" } : m );
 	}
 
 	/**

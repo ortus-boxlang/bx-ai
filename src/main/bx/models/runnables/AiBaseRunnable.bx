@@ -161,9 +161,14 @@ abstract class implements="IAiRunnable" {
 	public IAiRunnable function to( required IAiRunnable next ) {
 		var sequence = new AiRunnableSequence( [ this, arguments.next ] );
 
-		// Propagate default options from this runnable to the sequence
-		if ( !variables.defaultOptions.isEmpty() ) {
-			sequence.withOptions( variables.defaultOptions );
+		// Propagate default options from this runnable to the sequence. Keys and endpoints stay behind:
+		// runtime options win over a step's own, so the next step would send them to its provider.
+		var shared = duplicate( variables.defaultOptions );
+		for ( var key in [ "apiKey", "baseURL", "chatURL", "decisionURL", "headers" ] ) {
+			shared.delete( key );
+		}
+		if ( !shared.isEmpty() ) {
+			sequence.withOptions( shared );
 		}
 
 		return sequence;

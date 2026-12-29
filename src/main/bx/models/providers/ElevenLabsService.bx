@@ -22,6 +22,7 @@
  *
  * @see https://elevenlabs.io/docs/api-reference
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.providers.capabilities.IAiSpeechService;
 import bxModules.bxai.models.providers.capabilities.IAiSpeechStreamService;
 import bxModules.bxai.models.providers.capabilities.IAiTranscriptionService;
@@ -242,7 +243,7 @@ class extends="BaseService" implements="IAiSpeechService, IAiSpeechStreamService
 		}
 
 		var speechResult = ""
-		bx:http url=arguments.url method="post" result="speechResult" timeout=arguments.speechRequest.getTimeout(){
+		bx:http url=arguments.url method="post" result="speechResult" timeout=arguments.speechRequest.getTimeout() retry=retriesFor( arguments.speechRequest ) retryDelay=1 retryBackoff="exponential" retryMaxDelay=HttpRetry::MAX_DELAY retryOn=HttpRetry::statusesFor( "POST" ) {
 			var headers = buildHeaders( arguments.speechRequest )
 			for ( var headerName in headers ) {
 				bx:httpParam type="header" name=headerName value=headers[ headerName ];
@@ -315,7 +316,7 @@ class extends="BaseService" implements="IAiSpeechService, IAiSpeechStreamService
 		}
 
 		var sttURL = len( arguments.transcriptionRequest.getBaseURL() ) ? reReplace( arguments.transcriptionRequest.getBaseURL(), "/+$", "" ) & "/v1/speech-to-text" : variables.transcribeURL
-		bx:http url=sttURL method="post" result="sttResult" timeout=arguments.transcriptionRequest.getTimeout(){
+		bx:http url=sttURL method="post" result="sttResult" timeout=arguments.transcriptionRequest.getTimeout() retry=retriesFor( arguments.transcriptionRequest ) retryDelay=1 retryBackoff="exponential" retryMaxDelay=HttpRetry::MAX_DELAY retryOn=HttpRetry::statusesFor( "POST" ) {
 			bx:httpParam type="header"  name="xi-api-key" value=arguments.transcriptionRequest.getApiKey();
 			bx:httpParam type="formfield" name="model_id" value=modelId;
 			bx:httpParam type="file"    name="file"       file=audioFilePath;

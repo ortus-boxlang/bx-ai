@@ -402,6 +402,7 @@ class extends="AiBaseRequest" {
 		if ( arguments.options.keyExists( "timestamps" ) )           variables.timestamps           = arguments.options.timestamps
 		if ( arguments.options.keyExists( "diarize" ) )              variables.diarize              = arguments.options.diarize
 		if ( arguments.options.keyExists( "timeout" ) )              variables.timeout              = arguments.options.timeout
+		if ( arguments.options.keyExists( "retries" ) ) variables.retries = arguments.options.retries
 		if ( arguments.options.keyExists( "logRequest" ) )           variables.logRequest           = arguments.options.logRequest
 		if ( arguments.options.keyExists( "logRequestToConsole" ) )  variables.logRequestToConsole  = arguments.options.logRequestToConsole
 		if ( arguments.options.keyExists( "logResponse" ) )          variables.logResponse          = arguments.options.logResponse
@@ -492,6 +493,7 @@ class extends="AiBaseRequest" {
 			timestamps           : variables.timestamps,
 			diarize              : variables.diarize,
 			timeout              : variables.timeout,
+			retries : variables.retries,
 			logRequest           : variables.logRequest,
 			logRequestToConsole  : variables.logRequestToConsole,
 			logResponse          : variables.logResponse,

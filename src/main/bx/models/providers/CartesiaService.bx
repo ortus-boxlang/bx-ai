@@ -27,6 +27,7 @@
  *
  * @see https://docs.cartesia.ai/api-reference
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.providers.capabilities.IAiSpeechService;
 import bxModules.bxai.models.providers.capabilities.IAiSpeechStreamService;
 import bxModules.bxai.models.providers.capabilities.IAiTranscriptionService;
@@ -216,6 +217,11 @@ class extends="BaseService" implements="IAiSpeechService, IAiSpeechStreamService
 				method  = "post"
 				result  = "sttResult"
 				timeout = arguments.transcriptionRequest.getTimeout()
+				retry         = retriesFor( arguments.transcriptionRequest )
+				retryDelay    = 1
+				retryBackoff  = "exponential"
+				retryMaxDelay = HttpRetry::MAX_DELAY
+				retryOn       = HttpRetry::statusesFor( "POST" )
 			{
 				bx:httpParam type="header"    name="Authorization"    value="Bearer #arguments.transcriptionRequest.getApiKey()#";
 				bx:httpParam type="header"    name="Cartesia-Version" value=static.API_VERSION;
@@ -388,6 +394,11 @@ class extends="BaseService" implements="IAiSpeechService, IAiSpeechStreamService
 			method  = "post"
 			result  = "speechResult"
 			timeout = arguments.speechRequest.getTimeout()
+			retry         = retriesFor( arguments.speechRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 			var headers = buildHeaders( arguments.speechRequest )
 			for ( var headerName in headers ) {

@@ -48,12 +48,14 @@ class {
 			"huggingface",
 			"minimax",
 			"mistral",
+			"novita",
 			"mock",
 			"ollama",
 			"openai",
 			"openai-compatible",
 			"openrouter",
 			"perplexity",
+			"typesafe",
 			"voyage"
 		];
 		// The implicit profile built from the top level settings

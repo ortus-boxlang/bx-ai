@@ -295,12 +295,40 @@ class extends="AiBaseRunnable" {
 	 * @return The agent's response (format depends on returnFormat option)
 	 */
 	public any function run( any input = "", struct params = {}, struct options = {} ) {
+		var runState = startRunState( arguments.options )
+		try {
+			var response = executeRun( arguments.input, arguments.params, runState.options, runState.runId, runState.parentRunId )
+			runState.status = statusOf( isNull( response ) ? "" : response )
+			return response
+		} catch ( any e ) {
+			runState.status    = "error"
+			runState.errorType = e.type
+			rethrow;
+		} finally {
+			announceRunEnd( runState )
+		}
+	}
+
+	/**
+	 * One run of the agent, behind run()
+	 *
+	 * @input The task or question
+	 * @params Runtime parameters
+	 * @options Runtime options, always with a threadId
+	 * @runId The id of this run
+	 * @parentRunId The run that delegated to this one, empty for none
+	 */
+	private any function executeRun(
+		required any input,
+		required struct params,
+		required struct options,
+		required string runId,
+		required string parentRunId
+	) {
 		// Resolve per-call thread, user, and conversation identifiers
 		var threadId       = arguments.options.threadId ?: variables.options.threadId ?: createUUID()
 		var userId         = arguments.options.userId ?: variables.options.userId ?: ""
 		var conversationId = arguments.options.conversationId ?: variables.options.conversationId ?: ""
-		// unique ID for this specific run, useful for logging and correlation
-		var runId 		= "#getAgentName().slugify()#-#createUUID()#"
 
 		// -------------------------------------------------------------------------------------------
 		// --- Prep Message Context ---
@@ -318,7 +346,7 @@ class extends="AiBaseRunnable" {
 			messages.append( { role: "system", content: systemMessage } )
 		}
 		// Load memory messages
-		messages.append( loadMemoryMessages( userId, conversationId ), true )
+		messages.append( arguments.options._history ?: loadMemoryMessages( userId, conversationId ), true )
 		// Add user message last so it's the most recent in the context
 		messages.append( userMessage )
 
@@ -337,7 +365,8 @@ class extends="AiBaseRunnable" {
 		effectiveOptions.threadId = threadId
 		// Create the agent context of execution
 		var agentContext = {
-			runId			: runId,
+			runId			: arguments.runId,
+			parentRunId		: arguments.parentRunId,
 			agent    		: this,
 			input    		: arguments.input,
 			messages 		: messages,
@@ -372,7 +401,10 @@ class extends="AiBaseRunnable" {
 		// -------------------------------------------------------------------------------------------
 		// Execute via model - service handles returnFormat and returns formatted result
 		// The return can be a direct response, a middleware result (e.g. for suspension), or a tool call result depending on the execution flow
-		var response = resolveRunModel( effectiveOptions ).run( messages, effectiveParams, effectiveOptions )
+		var delegate = delegateOf( effectiveOptions )
+		var response = isNull( delegate )
+			? resolveRunModel( effectiveOptions ).run( messages, effectiveParams, effectiveOptions )
+			: cannotWait( delegate.run( userMessage, arguments.params, delegatedOptions( messages, effectiveOptions, arguments.runId ) ) )
 
 		// -------------------------------------------------------------------------------------------
 		// --- Handle Terminal Middleware Results (suspend/cancel/reject) ---
@@ -385,6 +417,7 @@ class extends="AiBaseRunnable" {
 				variables.checkpointer?.saveState(
 					threadId,
 					{
+						runId       : arguments.runId,
 						input       : arguments.input,
 						messages    : messages,
 						params      : effectiveParams,
@@ -400,7 +433,9 @@ class extends="AiBaseRunnable" {
 		// -------------------------------------------------------------------------------------------
 		// --- Store in memory ---
 		// -------------------------------------------------------------------------------------------
-		storeInMemory( userMessage, response, userId, conversationId );
+		if ( !arguments.options.keyExists( "_history" ) ) {
+			storeInMemory( userMessage, response, userId, conversationId );
+		}
 
 		// -------------------------------------------------------------------------------------------
 		// --- Fire afterAgentRun middleware (outbound, reverse order) ---
@@ -431,6 +466,40 @@ class extends="AiBaseRunnable" {
 		struct params = {},
 		struct options = {}
 	) {
+		var runState = startRunState( arguments.options )
+		try {
+			runState.status = statusOf(
+				executeStream( arguments.onChunk, arguments.input, arguments.params, runState.options, runState.runId, runState.parentRunId )
+			)
+		} catch ( any e ) {
+			runState.status    = "error"
+			runState.errorType = e.type
+			rethrow;
+		} finally {
+			announceRunEnd( runState )
+		}
+	}
+
+	/**
+	 * One streamed run of the agent, behind stream()
+	 *
+	 * @onChunk Callback for each chunk
+	 * @input The task or question
+	 * @params Runtime parameters
+	 * @options Runtime options, always with a threadId
+	 * @runId The id of this run
+	 * @parentRunId The run that delegated to this one, empty for none
+	 *
+	 * @return The terminal middleware result that stopped the run, or an empty string
+	 */
+	private any function executeStream(
+		required function onChunk,
+		required any input,
+		required struct params,
+		required struct options,
+		required string runId,
+		required string parentRunId
+	) {
 		// Resolve per-call thread, user, and conversation identifiers
 		var threadId       = arguments.options.threadId ?: variables.options.threadId ?: createUUID()
 		var userId         = arguments.options.userId ?: variables.options.userId ?: ""
@@ -442,7 +511,7 @@ class extends="AiBaseRunnable" {
 		// Build system message
 		var systemMessage = buildSystemMessage()
 		// Load memory
-		var memoryMessages = loadMemoryMessages( userId, conversationId )
+		var memoryMessages = arguments.options._history ?: loadMemoryMessages( userId, conversationId )
 		// Create user message
 		var userMessage = isStruct( arguments.input ) && arguments.input.keyExists( "content" )
 			? arguments.input
@@ -469,6 +538,8 @@ class extends="AiBaseRunnable" {
 		effectiveOptions.threadId = threadId
 		// Fire beforeAgentRun middleware (inbound)
 		var agentContext = {
+			runId    : arguments.runId,
+			parentRunId : arguments.parentRunId,
 			agent    : this,
 			input    : arguments.input,
 			messages : messages,
@@ -483,7 +554,9 @@ class extends="AiBaseRunnable" {
 		// Fire the middleware
 		var streamMiddlewareResult = fireAgentHook( "beforeAgentRun", agentContext )
 		if ( streamMiddlewareResult.isTerminal() ) {
-			return
+			// stream() returns nothing, so the chunk handler is the only way the caller can learn the run was stopped
+			arguments.onChunk( { type: "middleware_stop", result: streamMiddlewareResult } )
+			return streamMiddlewareResult
 		}
 
 		// Pass agent middleware to model
@@ -535,7 +608,22 @@ class extends="AiBaseRunnable" {
 		// -------------------------------------------------------------------------------------------
 		// --- Stream via model (tools handled by model/service) ---
 		// -------------------------------------------------------------------------------------------
-		resolveRunModel( effectiveOptions ).stream( wrappedCallback, messages, effectiveParams, effectiveOptions )
+		var delegate = delegateOf( effectiveOptions )
+		if ( isNull( delegate ) ) {
+			resolveRunModel( effectiveOptions ).stream( wrappedCallback, messages, effectiveParams, effectiveOptions )
+		} else {
+			delegate.stream(
+				chunk => {
+					if ( isStruct( chunk ) && ( chunk.type ?: "" ) == "middleware_stop" ) {
+						chunk = { type : "middleware_stop", result : cannotWait( chunk.result ) }
+					}
+					wrappedCallback( chunk )
+				},
+				userMessage,
+				arguments.params,
+				delegatedOptions( messages, effectiveOptions, arguments.runId )
+			)
+		}
 
 		// -------------------------------------------------------------------------------------------
 		// --- Handle Terminal Middleware Results (suspend/cancel/reject) ---
@@ -553,6 +641,7 @@ class extends="AiBaseRunnable" {
 				variables.checkpointer?.saveState(
 					threadId,
 					{
+						runId       : arguments.runId,
 						input       : arguments.input,
 						messages    : messages,
 						params      : effectiveParams,
@@ -562,14 +651,16 @@ class extends="AiBaseRunnable" {
 					variables.checkpointTTL
 				)
 			}
-			return
+			return terminalStreamResult
 		}
 
 		// -------------------------------------------------------------------------------------------
 		// --- Store in memory ---
 		// -------------------------------------------------------------------------------------------
 		var assistantMessage = { role: "assistant", content: accumulated }
-		storeInMemory( userMessage, assistantMessage, userId, conversationId )
+		if ( !arguments.options.keyExists( "_history" ) ) {
+			storeInMemory( userMessage, assistantMessage, userId, conversationId )
+		}
 
 		// -------------------------------------------------------------------------------------------
 		// --- Fire afterAgentRun middleware (outbound, reverse order) ---
@@ -581,6 +672,66 @@ class extends="AiBaseRunnable" {
 		// --- Announce after execution (global event) ---
 		// -------------------------------------------------------------------------------------------
 		BoxAnnounce( "afterAIAgentRun", agentContext )
+		return ""
+	}
+
+	/**
+	 * ---------------------------------------------------------------------------------------------------------
+	 * Run State Methods
+	 * ---------------------------------------------------------------------------------------------------------
+	 */
+
+	/**
+	 * What one run is known by. A resumed run keeps the id it was suspended with.
+	 *
+	 * @options The options the caller gave
+	 *
+	 * @return { runId, parentRunId, threadId, userId, status, errorType, started, options }
+	 */
+	private struct function startRunState( required struct options ) {
+		var threadId = arguments.options.threadId ?: variables.options.threadId ?: createUUID()
+		return {
+			runId       : arguments.options._resumeContext.runId ?: "#getAgentName().slugify()#-#createUUID()#",
+			parentRunId : arguments.options.parentRunId ?: "",
+			threadId    : threadId,
+			userId      : arguments.options.userId ?: variables.options.userId ?: "",
+			status      : "ok",
+			errorType   : "",
+			started     : getTickCount(),
+			// a copy, so the thread id never lands in the caller's struct
+			options     : structCopy( arguments.options ).append( { threadId : threadId } )
+		}
+	}
+
+	/**
+	 * @result What a run produced
+	 *
+	 * @return "waiting" when it stopped for a person, "stopped" when middleware ended it, otherwise "ok"
+	 */
+	private string function statusOf( required any result ) {
+		if ( isObject( arguments.result ) && arguments.result instanceof "AiMiddlewareResult" && arguments.result.isTerminal() ) {
+			return arguments.result.isSuspended() ? "waiting" : "stopped"
+		}
+		return "ok"
+	}
+
+	/**
+	 * Announce that a run is over, however it ended
+	 *
+	 * @runState See startRunState()
+	 */
+	private void function announceRunEnd( required struct runState ) {
+		BoxAnnounce( "onAIAgentRunEnd", {
+			runId       : arguments.runState.runId,
+			parentRunId : arguments.runState.parentRunId,
+			agent       : this,
+			agentName   : getAgentName(),
+			threadId    : arguments.runState.threadId,
+			userId      : arguments.runState.userId,
+			status      : arguments.runState.status,
+			errorType   : arguments.runState.errorType,
+			ms          : getTickCount() - arguments.runState.started
+		} )
 	}
 
 	/**
@@ -790,6 +941,63 @@ class extends="AiBaseRunnable" {
 			arguments.newModel.setAvailableSkills( duplicate( current.getAvailableSkills(), false ) )
 		}
 		return arguments.newModel
+	}
+
+	/**
+	 * The sub-agent that answers this run, named by options.delegateTo. A caller sets it, or a listener of
+	 * beforeAIAgentRun that routes each message to who should answer it.
+	 *
+	 * @options The effective run options
+	 *
+	 * @return The sub-agent, or null when the agent answers itself
+	 *
+	 * @throws InvalidArgument when the agent has no such sub-agent
+	 */
+	private any function delegateOf( required struct options ) {
+		var name = arguments.options.delegateTo ?: ""
+		if ( !len( name ) ) {
+			return nullValue()
+		}
+		var found = getSubAgent( name )
+		if ( isNull( found ) ) {
+			throw( type : "InvalidArgument", message : "Agent [#getAgentName()#] has no sub-agent [#name#] to delegate to" )
+		}
+		return found
+	}
+
+	/**
+	 * What the sub-agent is run with: the same person and conversation, and everything said so far, which it reads
+	 * instead of its own memory. What it answers is kept in this agent's memory.
+	 *
+	 * @messages This run's messages: instructions, history, then the new one
+	 * @options The effective run options
+	 * @runId This run
+	 *
+	 * @return The options for the delegated run
+	 */
+	private struct function delegatedOptions( required array messages, required struct options, required string runId ) {
+		var history = arguments.messages.slice( 1, arguments.messages.len() - 1 ).filter( message => ( message.role ?: "" ) != "system" )
+		var out = { parentRunId : arguments.runId, _history : history }
+		for ( var key in [ "userId", "conversationId", "returnFormat" ] ) {
+			if ( arguments.options.keyExists( key ) ) {
+				out[ key ] = arguments.options[ key ]
+			}
+		}
+		return out
+	}
+
+	/**
+	 * A delegated run has no one waiting on it who could resume it, so a suspension ends it.
+	 *
+	 * @result What the sub-agent produced
+	 *
+	 * @return The same, or a cancellation in place of a suspension
+	 */
+	private any function cannotWait( required any result ) {
+		if ( isObject( arguments.result ) && arguments.result instanceof "AiMiddlewareResult" && arguments.result.isSuspended() ) {
+			return bxModules.bxai.models.middleware.AiMiddlewareResult::cancel( "The sub-agent needs an approval, which a delegated run cannot wait for" )
+		}
+		return arguments.result
 	}
 
 	/**
@@ -1755,6 +1963,9 @@ class extends="AiBaseRunnable" {
 					}
 					if ( len( parentRequest.getConversationId() ) ) {
 						scope.conversationId = parentRequest.getConversationId()
+					}
+					if ( len( parentRequest.getRunId() ) ) {
+						scope.parentRunId = parentRequest.getRunId()
 					}
 				}
 				// Invoke the sub-agent with the task

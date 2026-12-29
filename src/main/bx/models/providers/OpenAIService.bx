@@ -18,6 +18,9 @@
  * Providers that follow the OpenAI API standard (Groq, DeepSeek, Mistral, etc.)
  * should extend this class instead of BaseService.
  */
+import bxModules.bxai.models.util.HttpRetry;
+import bxModules.bxai.models.decisions.DecisionProtocol;
+import bxModules.bxai.models.providers.capabilities.IAiDecisionService;
 import bxModules.bxai.models.util.SchemaBuilder;
 import bxModules.bxai.models.middleware.AiMiddlewareResult;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
@@ -31,13 +34,13 @@ import bxModules.bxai.models.responses.AiSpeechResponse;
 import bxModules.bxai.models.responses.AiTranscriptionResponse;
 import bxModules.bxai.models.util.SpeechStreamHelper;
 
-class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IAiImageService, IAiSpeechService, IAiSpeechStreamService, IAiTranscriptionService" {
+class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IAiImageService, IAiSpeechService, IAiSpeechStreamService, IAiTranscriptionService, IAiDecisionService" {
 
 	/**
 	 * Static defaults
 	 */
 	static {
-		CAPABILITIES = [ "chat", "stream", "embeddings", "image", "speech", "speechStream", "transcription", "translation" ]
+		CAPABILITIES = [ "chat", "stream", "embeddings", "image", "speech", "speechStream", "transcription", "translation", "decision" ]
 		DEFAULT_CHAT_PARAMS = {
 			// https://platform.openai.com/docs/models
 			// according to the docs, this is the default model
@@ -416,7 +419,8 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 					return {
 						toolName    : entry.toolName,
 						toolArgs    : ( isStruct( entry.toolArgs ) ) ? entry.toolArgs : {},
-						suspensionID: data.suspensionID ?: ""
+						suspensionID: data.suspensionID ?: "",
+						reason      : data.reason ?: ""
 					}
 				} )
 				batchResult = AiMiddlewareResult.suspend( { pendingActions: pendingActions } )
@@ -820,7 +824,8 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 					return {
 						toolName    : entry.toolName,
 						toolArgs    : ( isStruct( entry.toolArgs ) ) ? entry.toolArgs : {},
-						suspensionID: data.suspensionID ?: ""
+						suspensionID: data.suspensionID ?: "",
+						reason      : data.reason ?: ""
 					}
 				} )
 				batchResult = AiMiddlewareResult.suspend( { pendingActions: pendingActions } )
@@ -1293,6 +1298,11 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 			result  = "speechResult"
 			charset = "utf-8"
 			timeout = arguments.speechRequest.getTimeout()
+			retry         = retriesFor( arguments.speechRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
 
@@ -1470,6 +1480,11 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 			result  = "transcribeResult"
 			charset = "utf-8"
 			timeout = arguments.transcriptionRequest.getTimeout()
+			retry         = retriesFor( arguments.transcriptionRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 
 			// Auth Header ONLY if the provider requires it
@@ -1692,6 +1707,11 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 			result  = "imageResult"
 			charset = "utf-8"
 			timeout = arguments.imageRequest.getTimeout()
+			retry         = retriesFor( arguments.imageRequest )
+			retryDelay    = 1
+			retryBackoff  = "exponential"
+			retryMaxDelay = HttpRetry::MAX_DELAY
+			retryOn       = HttpRetry::statusesFor( "POST" )
 		{
 			bx:httpParam type="header" name="content-type" value="application/json";
 
@@ -1786,6 +1806,42 @@ class extends="BaseService" implements="IAiChatService, IAiEmbeddingsService, IA
 		} )
 
 		return results
+	}
+
+	/**
+	 * Answer typed questions with the OpenAI Decisions API
+	 * https://developers.openai.com/api/docs/guides/decisions
+	 *
+	 * @param decisionRequest The request to send
+	 *
+	 * @return An AiDecisionResponse
+	 *
+	 * @throws UnsupportedCapability when called on a subclass that does not support decisions
+	 */
+	public any function decide( required AiDecisionRequest decisionRequest ){
+		// Subclasses inherit this method: without this their key would be sent to OpenAI
+		if( !hasCapability( "decision" ) ){
+			throw( type: "UnsupportedCapability", message: "Unsupported capability: provider [#getName()#] does not support decisions." )
+		}
+
+		prepareDecision( arguments.decisionRequest, "gpt-6-luna" )
+
+		var dataPacket = DecisionProtocol::toOpenAI( arguments.decisionRequest )
+		dataPacket.append( arguments.decisionRequest.getParams().filter( ( key, value ) => key != "model" ), false )
+		dataPacket     = preRequest( arguments.decisionRequest, dataPacket, "decision" )
+		var response   = sendDecisionRequest( arguments.decisionRequest, dataPacket, variables.options.decisionURL ?: "https://api.openai.com/v1/decisions" )
+
+		if( !response.keyExists( "answers" ) ){
+			throw( type: "AiDecisionError", message: "Provider [#getName()#] returned no answers: #jsonSerialize( response )#" )
+		}
+
+		return buildDecisionResponse(
+			arguments.decisionRequest,
+			DecisionProtocol::fromOpenAI( response.answers, arguments.decisionRequest.getQuestions() ),
+			response.model ?: arguments.decisionRequest.getModel(),
+			response.usage ?: {},
+			response
+		)
 	}
 
 }

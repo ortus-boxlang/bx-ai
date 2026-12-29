@@ -333,6 +333,7 @@ class extends="AiBaseRequest" {
 		if ( arguments.options.keyExists( "outputFormat" ) )         variables.outputFormat         = arguments.options.outputFormat
 		if ( arguments.options.keyExists( "outputFile" ) )           variables.outputFile           = arguments.options.outputFile
 		if ( arguments.options.keyExists( "timeout" ) )              variables.timeout              = arguments.options.timeout
+		if ( arguments.options.keyExists( "retries" ) ) variables.retries = arguments.options.retries
 		if ( arguments.options.keyExists( "baseURL" ) )              variables.baseURL              = arguments.options.baseURL
 		if ( arguments.options.keyExists( "logRequest" ) )           variables.logRequest           = arguments.options.logRequest
 		if ( arguments.options.keyExists( "logRequestToConsole" ) )  variables.logRequestToConsole  = arguments.options.logRequestToConsole
@@ -418,6 +419,7 @@ class extends="AiBaseRequest" {
 			outputFormat         : variables.outputFormat,
 			outputFile           : variables.outputFile,
 			timeout              : variables.timeout,
+			retries : variables.retries,
 			logRequest           : variables.logRequest,
 			logRequestToConsole  : variables.logRequestToConsole,
 			logResponse          : variables.logResponse,

@@ -143,6 +143,16 @@ class {
 				defaultModel    : "",
 				defaultApiKey   : ""
 			},
+			// Retries of a rate limited (429) or unavailable (503) request. Needs BoxLang 1.20+
+			retries : 3,
+			// Defaults for aiDecide(). Empty values use the default provider and its own decision model.
+			decisions : {
+				defaultProvider : "",
+				defaultModel    : "",
+				defaultApiKey   : "",
+				// Items filter(), rank() and selectTools() judge at once
+				concurrency     : 10
+			},
 			// The default timeout of the ai requests
 			timeout : 90,
 			// If true, the AI request will be logged into the ai.log
@@ -380,6 +390,7 @@ class {
 			// Agent Events
 			"beforeAIAgentRun",
 			"afterAIAgentRun",
+			"onAIAgentRunEnd",
 			"onAIAgentCreate",
 			"onAIAgentRunCancel",
 			"onAIAgentRunSteer",
@@ -400,6 +411,11 @@ class {
 			"onAIError",
 
 			// Embedding Events
+			"beforeAIDecide",
+			"afterAIDecide",
+			"onAIDecisionRequest",
+			"onAIDecisionResponse",
+			"onAIDecisionGuard",
 			"beforeAIEmbed",
 			"afterAIEmbed",
 			"onAIEmbedRequest",
@@ -412,6 +428,7 @@ class {
 			// Tool Events
 			"beforeAIToolExecute",
 			"afterAIToolExecute",
+			"onAIToolError",
 			"onAIToolCreate",
 
 			// Component Creation Events

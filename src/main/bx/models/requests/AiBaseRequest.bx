@@ -72,6 +72,11 @@ abstract class{
 	property name="timeout" type="numeric";
 
 	/**
+	 * Times a rate limited request is retried. -1 uses the settings. Needs BoxLang 1.20+.
+	 */
+	property name="retries" type="numeric" default=-1;
+
+	/**
 	 * Base URL for the provider API (optional override for the service's default)
 	 * Used by OpenAI-compatible services for custom endpoints
 	 */
@@ -130,6 +135,23 @@ abstract class{
 	property name="threadId" type="string" default="";
 
 	/**
+	 * The agent run that made this request, empty when there is none. Middleware use it to say whose
+	 * call they saw. Only the names are kept, never the agent itself.
+	 */
+	property name="runId" type="string" default="";
+
+	/**
+	 * The agent of that run
+	 */
+	property name="agentName" type="string" default="";
+
+	/**
+	 * What middleware remember about this request only, keyed by middleware. One middleware instance
+	 * serves every run of its agent, so anything counted per run belongs here.
+	 */
+	property name="middlewareState" type="struct";
+
+	/**
 	 * Optional CancellationToken for this request, threaded down from
 	 * AiAgent.run()/stream()'s `options.cancellationToken`. Any request type can carry one —
 	 * RunControlMiddleware reads it at beforeLLMCall/beforeToolCall to honour an external
@@ -186,6 +208,7 @@ abstract class{
 	 */
 	function init(){
 		variables.timeout = static.DEFAULT_HTTP_TIMEOUT
+		variables.retries = -1
 	}
 
 	/**
@@ -198,15 +221,38 @@ abstract class{
 	 * @return Merged options struct with all defaults applied
 	 */
 	struct function prepareOptions( struct options = {}, struct methodDefaults = {} ) {
-		return {}
+		// Only the caller's own value: the module setting is read later, after the provider's
+		variables.retries = arguments.options.retries ?: -1
+
+		var prepared = {}
 			// Start with module settings (lowest priority)
 			.append( static.MODULE_SETTINGS, true )
 			// Apply method-specific defaults (middle priority)
 			.append( arguments.methodDefaults, true )
+
+		// The module apiKey is never seeded into a request: a request key beats the key of the service,
+		// so it would be sent to every provider in place of that provider's own key. A request only carries
+		// a key the caller passed. Otherwise the service resolves it: its own key, then <PROVIDER>_API_KEY,
+		// then the module apiKey as the last fallback (see aiService()).
+		prepared.delete( "apiKey" )
+
+		return prepared
 			// Apply user options (highest priority)
 			.append( arguments.options, true )
 			// Profiles hold env var names (or keys), they are never copied into a request
 			.delete( "profiles" )
+	}
+
+	/**
+	 * How often a rate limited (429) or unavailable (503) request is retried. Needs BoxLang 1.20+.
+	 *
+	 * @times 0 turns retries off
+	 *
+	 * @return The same request, for chaining
+	 */
+	function retries( required numeric times ){
+		variables.retries = arguments.times
+		return this
 	}
 
 	/**

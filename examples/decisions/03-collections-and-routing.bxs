@@ -1,0 +1,54 @@
+/**
+ * Decisions: filter, rank, pick, tool selection and branching (3.9.0)
+ *
+ * The mock answers look at the content, so the results here make sense offline.
+ */
+
+provider = server.system.environment.DECISION_PROVIDER ?: "mock"
+
+/**
+ * A decision on the chosen provider, with scripted answers for the mock
+ */
+function decide( required struct answers ){
+	return aiDecide().provider( provider, { providerOptions : { mockAnswers : arguments.answers } } )
+}
+
+messages = [ "URGENT: production is down", "Do you sell stickers?", "FREE MONEY click here" ]
+
+leads = decide( { match : ( text ) => text contains "FREE" ? 0.05 : 0.9 } )
+	.filter( messages, "Is this from a real person?" )
+println( "Real messages: #leads.toList( ' | ' )#" )
+
+ranked = decide( { rank : ( text ) => text contains "URGENT" ? 4 : 1 } )
+	.rank( leads, "How urgent is this?" )
+println( "Most urgent first: #ranked.toList( ' | ' )#" )
+
+team = decide( { pick : "billing" } ).pick(
+	[
+		{ name : "sales", description : "Quotes and licenses" },
+		{ name : "billing", description : "Invoices and refunds" }
+	],
+	"Which team should handle this?",
+	"I was charged twice."
+)
+println( "Team: #team.name#" )
+
+// Give an agent only the tools a request needs
+tools = [
+	{ name : "searchOrders", description : "Find an order" },
+	{ name : "deleteAccount", description : "Delete a customer account" }
+]
+relevant = decide( { relevant : ( state ) => state.tool.name == "searchOrders" ? 0.95 : 0.02 } )
+	.selectTools( "Where is my order?", tools )
+println( "Tools: #relevant.map( tool => tool.name ).toList()#" )
+
+// Branches can be closures, agents, models or pipelines
+reply = decide( { branch : "support" } )
+	.branch( "What does the sender need?", {
+		sales   : ( text ) => "Sales will reply to: #text#",
+		support : ( text ) => "A ticket was opened for: #text#"
+	} )
+	.minConfidence( 0.6 )
+	.otherwise( ( text ) => "A person will read: #text#" )
+	.run( "The installer fails." )
+println( reply )

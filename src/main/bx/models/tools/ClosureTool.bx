@@ -91,7 +91,8 @@ class extends="BaseTool" {
 
 	/**
 	 * Invoke the callable with the provided args.
-	 * Injects _chatRequest into args so closures can optionally access conversation context.
+	 * Injects _chatRequest so closures can optionally access conversation context. The callable gets a copy
+	 * of the args: the struct passed in is left untouched, since it is the tool call the model sees again.
 	 *
 	 * @args The arguments to pass to the callable
 	 * @chatRequest The originating chat request
@@ -111,7 +112,11 @@ class extends="BaseTool" {
 		// BoxLang param is declared "string" but the AI (or MCP client) still sends a complex
 		// object/array (e.g. JSON-encoded fields like source_context or key_decisions). Without
 		// this, BoxLang's typed-arg binding would throw "Can't cast Struct<Ordered> to a string" before the callable runs.
-		var incomingArgs = arguments.args
+		//
+		// Work on a copy: `args` is the provider's own tool call (Claude's `tool_use.input` sits in the
+		// conversation by reference), which goes back to the model on the next turn of the tool loop.
+		// Writing `_chatRequest` into it sent the whole request to the model, API key and headers included.
+		var incomingArgs = structCopy( arguments.args )
 		var coercionParams = variables.methodParameters.len() ? variables.methodParameters : variables.callable.$bx.meta.parameters
 		coercionParams.each( param => {
 			if ( ( param.type ?: "" ) == "string" && incomingArgs.keyExists( param.name ) ) {
@@ -121,9 +126,9 @@ class extends="BaseTool" {
 				}
 			}
 		} )
-		// Inject _chatRequest into args for closures that want conversation context
-		arguments.args._chatRequest = arguments.chatRequest
-		return variables.callable( argumentCollection = arguments.args )
+		// Inject _chatRequest for closures that want conversation context, into the copy only
+		incomingArgs._chatRequest = arguments.chatRequest
+		return variables.callable( argumentCollection = incomingArgs )
 	}
 
 	/**

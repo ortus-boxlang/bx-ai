@@ -9,6 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🥊 Added
+
+- **`options.delegateTo` on an agent run** names a sub-agent that answers the whole turn, on `run()` and `stream()`. It reads the conversation so far, and its answer is kept in the parent's memory. A listener of `beforeAIAgentRun` can set it to route each message. A call that needs approval ends the delegated run.
+- **`onAIAgentRunEnd` and `onAIToolError` events.** `onAIAgentRunEnd` fires when a run ends however it ends, with `status` `ok`, `waiting`, `stopped` or `error`, its time and its `parentRunId` when another agent delegated to it. `onAIToolError` fires when a tool throws.
+- **HTTP retries, on by default.** On BoxLang 1.20+ a rate limited (429) or unavailable (503) request is retried up to 3 times, honoring `Retry-After`; reads also retry 408, 502 and 504. It covers providers, streaming, MCP, vector memories, web search, loaders and the HTTP tool. Set `retries` in the options, with `.retries()` on a request builder, per provider or in the module settings; `0` turns it off. Older runtimes send each request once. With `RetryMiddleware` the two multiply: 3 and 3 can send one call 16 times. Ollama streaming is not retried.
+- **Decisions with `aiDecide()`.** Typed yes/no, choice and score questions answered with probabilities by decision models, with a fluent reusable builder that is also a runnable, and `AiDecisionSet` classes. See `src/docs/main-components/decisions.md`.
+- **New `decision` capability** (`IAiDecisionService`) on Novita, OpenRouter, TypeSafe, Perplexity, Cloudflare, OpenAI and the mock provider. `novita` and `typesafe` are new providers.
+- `fallback()`, `consensus()`, `cacheFor()`, `branch()`, `filter()`, `rank()`, `pick()`, `selectTools()` and `evals()` on a decision.
+- `DecisionGuardMiddleware` checks agent input, tool calls, tool results and output, with several checks per stage, per check thresholds, human review, shadow mode and an audit trail. Tool call checks also see what the user asked for. The output check covers Claude thinking and structured output.
+- Images in decisions with `image()` on Perplexity, OpenRouter, Cloudflare and TypeSafe (beta), besides OpenAI and Novita. `image()` returns a copy of the decision, so a reused decision does not collect images; a decision set uses `addImage()` in `configure()`.
+- `evals()` compares several yes/no `thresholds()` from the same calls and names the `bestThreshold`, runs samples in parallel, and lists failed samples in `errors` without stopping.
+- `escalateTo()` asks a second provider about the answers the first one was unsure of. `getTrace()` and the `provider` and `model` on each answer say who answered what, also after `fallback()` and `consensus()`, and in the guard audit trail.
+- `concurrency()` limits how many items `filter()`, `rank()` and `selectTools()` judge at once (default 10).
+- Decision requests retry a 429 or 503 on BoxLang 1.20+, honoring `Retry-After`. `retries()` changes the count (default 3).
+- New settings block `decisions` and events `beforeAIDecide`, `afterAIDecide`, `onAIDecisionRequest`, `onAIDecisionResponse`, `onAIDecisionGuard`.
+
+### 🐛 Fixed
+
+- **A `stream()` run stopped by `beforeAgentRun` middleware sent nothing.** It now sends the `middleware_stop` chunk with the result, as a run stopped later does.
+- **`MaxToolCallsMiddleware` counts each run on its own.** One counter served the whole agent, so overlapping runs reset or added to each other's count.
+- **`DecisionGuardMiddleware` kept every check in memory.** `getAuditTrail()` now holds the newest 1,000, set with `auditLimit`.
+- **Streamed agent runs had no `runId`.** `stream()` now sets one like `run()`, and a run resumed after an approval keeps it.
+- Guard checks and `onAIDecisionGuard` now say whose run they belong to: `agentName`, `runId`, `threadId` and `userId`. Chat requests carry `runId` and `agentName`.
+- A suspended tool call keeps its `reason` in `pendingActions`.
+- **The output guards now read Claude and Bedrock structured output.** It arrives as the input of a forced tool call, so `OutputGuardMiddleware`, `LLMGuardMiddleware` and `DecisionGuardMiddleware` saw no text and let it through.
+- On BoxLang 1.20 and later a failed stream throws. On older versions it returned no chunks and no error.
+- `to()` no longer hands a step's API key, endpoint or headers to the rest of the pipeline, where they reached the next step's provider. A key passed to a pipeline run no longer reaches a decision step when the pipeline has a chat model.
+- **A provider is no longer sent the module `apiKey` in place of its own key.** Every request was seeded with the module level `apiKey`, and a key on the request beats the key of the service. So with a global `apiKey` set, a call to any other provider sent that key in its auth header (`Authorization`, `x-api-key` for Claude, the URL for Gemini), even when `<PROVIDER>_API_KEY` was set or a key was passed to `aiService()`. This reached `aiChat()`, `aiChatStream()`, `aiEmbed()` and a service called with `aiChatRequest()`. A request now only carries a key the caller passed in its options. Otherwise the service resolves it as documented: its own key, then `<PROVIDER>_API_KEY`, then the module `apiKey` as the last fallback. Nothing changes for a provider that has no key of its own. `GeminiService` and `CohereService` chat now also take the key of their service, which they only got from that seeding before.
+- **Gemini no longer puts the API key in the URL.** Chat, streaming, embeddings, speech, transcription and images sent it as `?key=`, where it ends up in proxy and access logs, and in the `ai` log of an image request with `logRequest` on. It now travels in the `x-goog-api-key` header, as streaming speech already did.
+- **Voyage embeddings work again.** `VoyageService.embeddings()` called a parent method that `BaseService` does not have, so every call failed with `Method 'embeddings' not found`.
+
+- **A closure tool no longer sends the chat request back to the model.** `ClosureTool` wrote `_chatRequest` into the arguments struct it was given, which is the provider's own tool call: the `input` of the `tool_use` block that stays in the conversation with Claude and with Claude models on Bedrock, and the `call` that Cohere's follow-up repeats in `tool_results`. The next request of the tool loop then carried the whole internal request, along with the tools, params and history: for Claude the API key and `x-api-key` header, for Cohere the API key when given in the options, and for Bedrock the AWS access key id and secret when given as `apiKey`. OpenAI-compatible providers were not affected. The closure now gets a copy of the arguments, with `_chatRequest` in it as before, and the tool call is left as the model sent it. The same copy keeps the coercion of complex values to JSON text for `string` params out of the conversation.
+- **Claude no longer fails from the second turn of a conversation with memory.** The memories store a `timestamp` on every message, and `ClaudeService` sent each message as it was, so once the first turn came back from memory the API answered `messages.0.timestamp: Extra inputs are not permitted`. Claude now gets only `role` and `content` on each message, streaming or not.
+
 ## [3.8.0] - 2026-11-26
 
 ### ⚠️ Migration

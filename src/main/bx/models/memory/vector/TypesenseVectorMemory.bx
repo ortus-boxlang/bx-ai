@@ -1,3 +1,5 @@
+import bxModules.bxai.models.util.HttpRetry;
+
 /**
  * [BoxLang]
  *
@@ -130,7 +132,7 @@ class extends="BaseVectorMemory" {
 			document.conversationId = variables.conversationId
 		}
 
-		var response = http( variables.baseUrl & "/collections/" & variables.collection & "/documents?action=upsert" )
+		var response = HttpRetry::apply( http( variables.baseUrl & "/collections/" & variables.collection & "/documents?action=upsert" ), "POST" )
 			.post()
 			.throwOnError( false )
 			.charset( "UTF-8" )
@@ -200,7 +202,7 @@ class extends="BaseVectorMemory" {
 			"searches": [ searchRequest ]
 		}
 
-		var response = http( variables.baseUrl & "/multi_search" )
+		var response = HttpRetry::apply( http( variables.baseUrl & "/multi_search" ), "POST" )
 			.post()
 			.throwOnError( false )
 			.charset( "UTF-8" )
@@ -255,7 +257,7 @@ class extends="BaseVectorMemory" {
 			exportUrl &= "?filter_by=" & urlEncodedFormat( filterParts.toList( " && " ) )
 		}
 
-		var response = http( exportUrl )
+		var response = HttpRetry::apply( http( exportUrl ), "GET" )
 			.throwOnError( false )
 			.charset( "UTF-8" )
 			.timeout( variables.timeout )
@@ -302,7 +304,7 @@ class extends="BaseVectorMemory" {
 	 * @return Struct document or empty struct
 	 */
 	struct function getDocumentById( required string id ) {
-		var response = http( variables.baseUrl & "/collections/" & variables.collection & "/documents/" & arguments.id )
+		var response = HttpRetry::apply( http( variables.baseUrl & "/collections/" & variables.collection & "/documents/" & arguments.id ), "GET" )
 			.throwOnError( false )
 			.charset( "UTF-8" )
 			.timeout( variables.timeout )
@@ -332,7 +334,7 @@ class extends="BaseVectorMemory" {
 	 * @return Boolean success
 	 */
 	boolean function deleteDocument( required string id ) {
-		var response = http( variables.baseUrl & "/collections/" & variables.collection & "/documents/" & arguments.id )
+		var response = HttpRetry::apply( http( variables.baseUrl & "/collections/" & variables.collection & "/documents/" & arguments.id ), "DELETE" )
 			.delete()
 			.throwOnError( false )
 			.charset( "UTF-8" )
@@ -358,7 +360,7 @@ class extends="BaseVectorMemory" {
 			return 0
 		}
 
-		var response = http( variables.baseUrl & "/collections/" & variables.collection & "/documents?filter_by=" & urlEncodedFormat( filterStr ) )
+		var response = HttpRetry::apply( http( variables.baseUrl & "/collections/" & variables.collection & "/documents?filter_by=" & urlEncodedFormat( filterStr ) ), "DELETE" )
 			.delete()
 			.throwOnError( false )
 			.charset( "UTF-8" )
@@ -417,7 +419,7 @@ class extends="BaseVectorMemory" {
 			]
 		}
 
-		var response = http( variables.baseUrl & "/collections" )
+		var response = HttpRetry::apply( http( variables.baseUrl & "/collections" ), "POST" )
 			.post()
 			.throwOnError( false )
 			.charset( "UTF-8" )
@@ -444,7 +446,7 @@ class extends="BaseVectorMemory" {
 	 * @return Boolean exists
 	 */
 	boolean function collectionExists( required string name ) {
-		var response = http( variables.baseUrl & "/collections/" & arguments.name )
+		var response = HttpRetry::apply( http( variables.baseUrl & "/collections/" & arguments.name ), "GET" )
 			.throwOnError( false )
 			.charset( "UTF-8" )
 			.timeout( variables.timeout )
@@ -462,7 +464,7 @@ class extends="BaseVectorMemory" {
 	 * @return IVectorMemory for chaining
 	 */
 	IVectorMemory function deleteCollection( required string name ) {
-		var response = http( variables.baseUrl & "/collections/" & arguments.name )
+		var response = HttpRetry::apply( http( variables.baseUrl & "/collections/" & arguments.name ), "DELETE" )
 			.delete()
 			.throwOnError( false )
 			.charset( "UTF-8" )

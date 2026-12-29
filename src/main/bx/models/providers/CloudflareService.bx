@@ -20,10 +20,12 @@
  * 1. The `accountId` option
  * 2. The `CLOUDFLARE_ACCOUNT_ID` environment variable or system property
  */
+import bxModules.bxai.models.decisions.DecisionProtocol;
+import bxModules.bxai.models.providers.capabilities.IAiDecisionService;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.providers.capabilities.IAiEmbeddingsService;
 
-class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService" {
+class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, IAiDecisionService" {
 
 	/**
 	 * The Cloudflare Account ID
@@ -34,7 +36,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService" 
 	 * Static defaults
 	 */
 	static {
-		CAPABILITIES = [ "chat", "stream", "embeddings" ]
+		CAPABILITIES = [ "chat", "stream", "embeddings", "decision" ]
 		BASE_URL     = "https://api.cloudflare.com/client/v4/accounts"
 		DEFAULT_CHAT_PARAMS = {
 			// https://developers.cloudflare.com/workers-ai/models/
@@ -130,6 +132,41 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService" 
 				message: "The Cloudflare provider requires an account ID. Pass the [accountId] option or set the [CLOUDFLARE_ACCOUNT_ID] environment variable."
 			);
 		}
+	}
+
+	/**
+	 * Answer typed questions with Cloudflare Clef. The model is clef (default) or clef-flash.
+	 * https://developers.cloudflare.com/workers-ai/models/clef/
+	 *
+	 * @param decisionRequest The request to send
+	 *
+	 * @return An AiDecisionResponse
+	 */
+	public any function decide( required AiDecisionRequest decisionRequest ){
+		verifyAccountId()
+		var model = arguments.decisionRequest.getModel()
+		model     = len( model ) ? model.replace( "@cf/cloudflare/", "" ) : "clef"
+
+
+		return decideSystemOne(
+			arguments.decisionRequest,
+			variables.options.decisionURL ?: "#static.BASE_URL#/#variables.accountId#/ai/run/@cf/cloudflare/#model#",
+			model,
+			model
+		)
+	}
+
+	/**
+	 * Cloudflare reads images from an images array of data URIs
+	 *
+	 * @param decisionRequest The request with the images
+	 * @param dataPacket      The body, changed in place
+	 *
+	 * @throws InvalidArgument when an image is not a data URI
+	 */
+	private void function addDecisionImages( required AiDecisionRequest decisionRequest, required struct dataPacket ){
+		arguments.decisionRequest.getImages().each( image => DecisionProtocol::parseImageData( image ) )
+		arguments.dataPacket[ "images" ] = arguments.decisionRequest.getImages()
 	}
 
 }

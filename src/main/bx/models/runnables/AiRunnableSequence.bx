@@ -101,7 +101,7 @@ class extends="AiBaseRunnable" {
 
 		// Execute the sequence, passing options through
 		for ( var step in variables.steps ) {
-			current = step.run( current, arguments.params, effectiveOptions );
+			current = step.run( current, arguments.params, optionsFor( step, effectiveOptions ) );
 		}
 
 		var executionTime = getTickCount() - startTime;
@@ -140,10 +140,48 @@ class extends="AiBaseRunnable" {
 		var effectiveOptions = getMergedOptions( arguments.options );
 
 		for ( var i = 1; i < lastIndex; i++ ) {
-			current = variables.steps[ i ].run( current, arguments.params, effectiveOptions );
+			current = variables.steps[ i ].run( current, arguments.params, optionsFor( variables.steps[ i ], effectiveOptions ) );
 		}
 
-		variables.steps[ lastIndex ].stream( arguments.onChunk, current, arguments.params, effectiveOptions );
+		variables.steps[ lastIndex ].stream( arguments.onChunk, current, arguments.params, optionsFor( variables.steps[ lastIndex ], effectiveOptions ) );
+	}
+
+	/**
+	 * Whether a chat model or agent is one of the steps
+	 *
+	 * @return True when the run options may carry a chat provider's key
+	 */
+	public boolean function hasChatStep(){
+		return variables.steps.some( step => isInstanceOf( step, "bxModules.bxai.models.runnables.AiModel" )
+			|| isInstanceOf( step, "bxModules.bxai.models.runnables.AiAgent" )
+			|| ( isInstanceOf( step, "bxModules.bxai.models.runnables.AiRunnableSequence" ) && step.hasChatStep() ) )
+	}
+
+	/**
+	 * The options a step runs with. In a pipeline with a chat model, the keys and endpoints of the
+	 * run belong to that model, so a decision step only gets them when they name its provider.
+	 *
+	 * @step    The step about to run
+	 * @options The options of the run
+	 *
+	 * @return The options for this step
+	 */
+	private struct function optionsFor( required any step, required struct options ){
+		if( !hasChatStep() ){
+			return arguments.options
+		}
+		if( isInstanceOf( arguments.step, "bxModules.bxai.models.decisions.AiDecision" ) ){
+			return arguments.step.getClassifierOptions( arguments.options )
+		}
+		// A nested pipeline without a model of its own, such as decision.transform()
+		if( isInstanceOf( arguments.step, "bxModules.bxai.models.runnables.AiRunnableSequence" ) && !arguments.step.hasChatStep() ){
+			var safe = duplicate( arguments.options )
+			for( var key in [ "apiKey", "baseURL", "chatURL", "decisionURL", "headers", "accountId", "profile" ] ){
+				safe.delete( key )
+			}
+			return safe
+		}
+		return arguments.options
 	}
 
 	/**

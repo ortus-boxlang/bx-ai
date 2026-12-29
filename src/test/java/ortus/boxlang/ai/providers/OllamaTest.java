@@ -286,7 +286,9 @@ public class OllamaTest extends BaseIntegrationTest {
 			"""
 			try {
 				result = aiChat(
-					messages = "Return an XML document with a root element 'language' containing a child element 'name' with value 'BoxLang'. Return ONLY valid XML, nothing else.",
+					// The small test model can leave tags open when it writes XML itself, so hand it the document
+					messages = "Reply with exactly this XML document and nothing else: <language><name>BoxLang</name></language>",
+					params = { temperature: 0 },
 					options = {
 						returnFormat: "xml"
 					}

@@ -15,6 +15,7 @@
  * Mistral AI Service Provider
  * https://docs.mistral.ai/
  */
+import bxModules.bxai.models.util.HttpRetry;
 import bxModules.bxai.models.providers.capabilities.IAiChatService;
 import bxModules.bxai.models.providers.capabilities.IAiEmbeddingsService;
 import bxModules.bxai.models.providers.capabilities.IAiSpeechService;
@@ -298,7 +299,7 @@ class extends="OpenAIService" implements="IAiChatService, IAiEmbeddingsService, 
 		var queryString = queryParams.reduce( ( result, key, value ) => result.listAppend( "#key#=#urlEncodedFormat( value )#", "&" ), "" )
 		try {
 			var voiceResult = ""
-			bx:http url="#voicesURL#?#queryString#" method="get" result="voiceResult" timeout=arguments.aiRequest.getTimeout(){
+			bx:http url="#voicesURL#?#queryString#" method="get" result="voiceResult" timeout=arguments.aiRequest.getTimeout() retry=retriesFor( arguments.aiRequest ) retryDelay=1 retryBackoff="exponential" retryMaxDelay=HttpRetry::MAX_DELAY retryOn=HttpRetry::statusesFor( "GET" ) {
 				bx:httpParam type="header" name="Authorization" value="Bearer #arguments.aiRequest.getApiKey()#";
 			}
 			if ( voiceResult.statusCode == "200" ) {

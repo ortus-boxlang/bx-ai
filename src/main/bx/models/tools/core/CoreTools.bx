@@ -1,3 +1,5 @@
+import bxModules.bxai.models.util.HttpRetry;
+
 /**
  * [BoxLang]
  *
@@ -109,7 +111,7 @@ class {
 		}
 
 		// Build the request
-		var httpRequest = http( url: arguments.url )
+		var httpRequest = HttpRetry::apply( http( url: arguments.url ), "GET" )
 			.method( "GET" )
 			.timeout( arguments.timeout );
 

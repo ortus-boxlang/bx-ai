@@ -31,7 +31,7 @@ class extends="BaseAiMiddleware" {
 	property name="maxCalls" type="numeric" default=10;
 
 	/**
-	 * Running count of tool calls made in the current run
+	 * The count of the run that made the latest tool call. Each run is counted on its own request.
 	 */
 	property name="callCount" type="numeric" default=0;
 
@@ -43,6 +43,7 @@ class extends="BaseAiMiddleware" {
 	function init( numeric maxCalls = 10 ) {
 		variables.maxCalls  = arguments.maxCalls
 		variables.callCount = 0
+		variables.stateKey  = "maxToolCalls-#createUUID()#"
 		variables.name = "Max Tool Calls Middleware"
 		variables.description = "Enforces a per-run cap on total tool invocations. Configurable max calls allowed."
 
@@ -52,7 +53,7 @@ class extends="BaseAiMiddleware" {
 	// ==================== Hooks ====================
 
 	/**
-	 * Reset the counter at the start of each agent run so the cap is per-run.
+	 * Reset the shared counter, used only by a hook that is called without a request
 	 */
 	AiMiddlewareResult function beforeAgentRun( required struct context ) {
 		variables.callCount = 0
@@ -63,17 +64,36 @@ class extends="BaseAiMiddleware" {
 	 * Increment the counter before each tool call and cancel if the cap is exceeded.
 	 */
 	AiMiddlewareResult function beforeToolCall( required struct context ) {
-		variables.callCount++
+		var count = countCall( context )
+		variables.callCount = count
 
-		if ( variables.callCount > variables.maxCalls ) {
+		if ( count > variables.maxCalls ) {
 			var toolName = context.tool?.getName() ?: "unknown"
 			return AiMiddlewareResult.cancel(
 				"MaxToolCallsMiddleware: tool call limit of [#variables.maxCalls#] reached. "
-				& "Blocking '[#toolName#]' (call [#variables.callCount#])."
+				& "Blocking '[#toolName#]' (call [#count#])."
 			)
 		}
 
 		return AiMiddlewareResult.continue()
+	}
+
+	// ==================== Internals ====================
+
+	/**
+	 * Count this tool call against its own run
+	 *
+	 * @context The hook context
+	 *
+	 * @return How many calls the run has made, this one included
+	 */
+	private numeric function countCall( required struct context ) {
+		if ( isNull( arguments.context.chatRequest ) ) {
+			return variables.callCount + 1
+		}
+		var state = arguments.context.chatRequest.getMiddlewareState()
+		state[ variables.stateKey ] = ( state[ variables.stateKey ] ?: 0 ) + 1
+		return state[ variables.stateKey ]
 	}
 
 }

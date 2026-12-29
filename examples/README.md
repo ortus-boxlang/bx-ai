@@ -205,6 +205,10 @@ Vector-based memory for semantic search and knowledge retrieval:
 - **memory-type-comparison.bxs** - Standard vs vector memory comparison
 - **vector-memory-demo.bxs** - ChromaDB vector memory demonstration (requires ChromaDB)
 
+### `/decisions` - Typed Decisions (3.9.0)
+
+Yes/no, choice and score questions answered with probabilities: routing, filtering, agent guardrails and evals. All run offline on the mock provider. See [decisions/README.md](decisions/README.md).
+
 ## 🚀 Quick Start
 
 ### Run Any Example

@@ -1,3 +1,5 @@
+import bxModules.bxai.models.util.HttpRetry;
+
 /**
  * [BoxLang]
  *
@@ -221,7 +223,7 @@ class implements="IWebSearch" {
 		}
 
 		// Build the request using BoxLang's http() BIF fluent API
-		var httpRequest = http( arguments.url )
+		var httpRequest = HttpRetry::apply( http( arguments.url ), arguments.method )
 			.method( arguments.method )
 			.timeout( variables.timeout )
 

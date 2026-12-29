@@ -142,6 +142,8 @@ Below is the full reference of every setting you can place under `settings` in `
                 },
 
                 "timeout": 90,
+                // Retries of a 429 or 503 (BoxLang 1.20+). 0 turns them off.
+                "retries": 3,
 
                 "logRequest": false,
                 "logRequestToConsole": false,
@@ -817,6 +819,25 @@ sent = MockService::getRecorded()
 ```
 
 📖 See [examples/security](examples/security) for runnable, fully-offline examples.
+
+## 🎯 Decisions
+
+Ask typed questions about any content and get probabilities back from a decision model (Jev, Clef, OpenAI Decisions and more).
+
+```java
+result = aiDecide().provider( "novita" )
+    .yesNo( "isSpam", "Is this spam?" )
+    .choice( "intent", "What do they want?", [ "sales", "support", "other" ] )
+    .run( message )
+
+if ( !result.isYes( "isSpam", 0.9 ) ) {
+    route( result.getChoice( "intent" ) )
+}
+```
+
+Includes fallback and consensus, routing, `filter`/`rank`/`pick`, evals, and `DecisionGuardMiddleware` for agents. See [Decisions](src/docs/main-components/decisions.md).
+
+---
 
 ## 🧑‍⚖️ Human-in-the-Loop (HITL)
 

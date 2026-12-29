@@ -1,0 +1,28 @@
+/**
+ * Decisions: measure them before trusting them (3.9.0)
+ *
+ * Run labelled samples through a decision, then compare thresholds, providers or wording.
+ */
+
+provider = server.system.environment.DECISION_PROVIDER ?: "mock"
+options  = {
+	providerOptions : {
+		mockAnswers : { isSpam : ( text ) => text contains "winner" ? 0.96 : ( text contains "offer" ? 0.6 : 0.03 ) }
+	}
+}
+
+spamCheck = aiDecide().provider( provider, options ).yesNo( "isSpam", "Is this spam?" )
+
+samples = [
+	{ input : "You are a winner, claim now", expected : { isSpam : true } },
+	{ input : "Can you send us a quote?", expected : { isSpam : false } },
+	{ input : "We would like to discuss your support offer", expected : { isSpam : false } }
+]
+
+// One call per sample, whatever the number of thresholds
+report = spamCheck.evals( samples ).thresholds( [ 0.5, 0.8 ] ).report()
+
+for ( row in report.questions.isSpam.thresholds ) {
+	println( "Threshold #row.threshold#: accuracy #numberFormat( row.accuracy, '0.00' )#, false positives #row.falsePositives#" )
+}
+println( "Best threshold: #report.questions.isSpam.bestThreshold#, failed samples: #report.errors.len()#" )

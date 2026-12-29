@@ -20,6 +20,7 @@
  * Uses the http() BIF with fluent builder pattern for making requests.
  * Uses JSoup for robust HTML parsing and text extraction.
  */
+import bxModules.bxai.models.util.HttpRetry;
 import java:org.jsoup.Jsoup;
 import java:org.jsoup.safety.Safelist;
 
@@ -268,7 +269,7 @@ class extends="BaseDocumentLoader" {
 			}
 
 			// Create HTTP request using http() BIF with arguments
-			var httpRequest = http( argumentCollection: httpArgs )
+			var httpRequest = HttpRetry::apply( http( argumentCollection: httpArgs ), variables.config.method )
 				// Set timeout using fluent method
 				.timeout( variables.config.timeout )
 				.method( variables.config.method )

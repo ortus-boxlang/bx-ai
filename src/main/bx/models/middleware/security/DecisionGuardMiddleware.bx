@@ -1,0 +1,581 @@
+/**
+ * [BoxLang]
+ *
+ * Copyright [2023] [Ortus Solutions, Corp]
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+ * License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS"
+ * BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * ----------------------------------------------------------------------------------
+ * Guards an agent with a decision model. It scores the input, every tool call and the model output
+ * for risk, then allows, asks a human (suspend) or rejects.
+ *
+ * new DecisionGuardMiddleware().using( "novita" ).checkTools( "Is this call destructive?" )
+ *
+ * - A failed or refused check is never an allow: it asks a human.
+ * - shadow() records what would happen without blocking anything.
+ * - Every check is announced as onAIDecisionGuard and kept in getAuditTrail().
+ * - A suspended tool call is resumed with agent.resume(). A suspended input cannot be resumed.
+ * - Output is checked on non streaming calls only.
+ *
+ * @since 3.9.0
+ */
+import bxModules.bxai.models.middleware.AiMiddlewareResult;
+import bxModules.bxai.models.decisions.AiDecision;
+import bxModules.bxai.models.security.PromptSecurity;
+
+class extends="bxModules.bxai.models.middleware.BaseAiMiddleware" {
+
+	/**
+	 * The decision that answers the checks
+	 */
+	property name="decision";
+
+	/**
+	 * The checks of the input: [ { question, reviewAbove?, rejectAbove? } ]
+	 */
+	property name="inputChecks" type="array";
+
+	/**
+	 * The checks of every tool call
+	 */
+	property name="toolChecks" type="array";
+
+	/**
+	 * The checks of every tool result
+	 */
+	property name="toolResultChecks" type="array";
+
+	/**
+	 * The checks of the output
+	 */
+	property name="outputChecks" type="array";
+
+	/**
+	 * The risk from which a human is asked
+	 */
+	property name="reviewThreshold" type="numeric" default=0.5;
+
+	/**
+	 * The risk from which the action is rejected
+	 */
+	property name="rejectThreshold" type="numeric" default=0.9;
+
+	/**
+	 * Record checks without blocking anything
+	 */
+	property name="isShadow" type="boolean" default=false;
+
+	/**
+	 * The newest checks: { stage, toolName, question, probability, action, reason, shadow, timestamp,
+	 * agentName, runId, threadId, userId }
+	 */
+	property name="auditTrail" type="array";
+
+	/**
+	 * How many checks the audit trail keeps
+	 */
+	property name="auditLimit" type="numeric" default=1000;
+
+	static {
+		WITHHELD        = "[Response withheld by the decision guard]"
+		WITHHELD_RESULT = "[Tool result withheld by the decision guard]"
+	}
+
+	/**
+	 * Create a guard with no checks, reviewing from 0.5 and rejecting from 0.9
+	 *
+	 * @param auditLimit How many checks getAuditTrail() keeps. The oldest are dropped, 0 keeps none.
+	 */
+	function init( numeric auditLimit = 1000 ){
+		if( arguments.auditLimit < 0 ){
+			throw( type : "InvalidArgument", message : "auditLimit cannot be negative, got [#arguments.auditLimit#]." )
+		}
+		variables.auditLimit      = arguments.auditLimit
+		variables.lockName        = "DecisionGuardAudit-#createUUID()#"
+		variables.name            = "DecisionGuardMiddleware"
+		variables.description     = "Checks agent input, tool calls and output with a decision model"
+		variables.auditTrail      = []
+		variables.decision        = new AiDecision()
+		variables.inputChecks      = []
+		variables.toolChecks       = []
+		variables.toolResultChecks = []
+		variables.outputChecks     = []
+		variables.reviewThreshold = 0.5
+		variables.rejectThreshold = 0.9
+		variables.isShadow        = false
+		return this
+	}
+
+	/**
+	 * Choose the provider of the checks
+	 *
+	 * @param provider The provider name
+	 * @param options  Request options for the provider
+	 *
+	 * @return This middleware, for chaining
+	 */
+	function using( required string provider, struct options = {} ){
+		variables.decision.provider( arguments.provider, arguments.options )
+		return this
+	}
+
+	/**
+	 * Use a preconfigured decision (model, fallback, timeout, cache...)
+	 *
+	 * @param decision An AiDecision
+	 *
+	 * @return This middleware, for chaining
+	 */
+	function withDecision( required any decision ){
+		variables.decision = arguments.decision
+		return this
+	}
+
+	/**
+	 * Check the input of an agent run
+	 * Calling it again adds a check. All the checks of a stage go in one request.
+	 *
+	 * @param question A yes/no question where yes means risky
+	 * @param options  Thresholds of this check only: { reviewAbove, rejectAbove }
+	 *
+	 * @return This middleware, for chaining
+	 */
+	function checkInput( required string question, struct options = {} ){
+		return addCheck( variables.inputChecks, arguments.question, arguments.options )
+	}
+
+	/**
+	 * Check every tool call before it runs. The model sees the tool, its arguments and the last user message.
+	 * Calling it again adds a check. All the checks of a stage go in one request.
+	 *
+	 * @param question A yes/no question where yes means risky
+	 * @param options  Thresholds of this check only: { reviewAbove, rejectAbove }
+	 *
+	 * @return This middleware, for chaining
+	 */
+	function checkTools( required string question, struct options = {} ){
+		return addCheck( variables.toolChecks, arguments.question, arguments.options )
+	}
+
+	/**
+	 * Check every tool result before the model reads it. A risky result is withheld: the tool has already run.
+	 * Calling it again adds a check. All the checks of a stage go in one request.
+	 *
+	 * @param question A yes/no question where yes means risky
+	 * @param options  Thresholds of this check only: { reviewAbove, rejectAbove }
+	 *
+	 * @return This middleware, for chaining
+	 */
+	function checkToolResults( required string question, struct options = {} ){
+		return addCheck( variables.toolResultChecks, arguments.question, arguments.options )
+	}
+
+	/**
+	 * Check the model output of non streaming calls
+	 * Calling it again adds a check. All the checks of a stage go in one request.
+	 *
+	 * @param question A yes/no question where yes means risky
+	 * @param options  Thresholds of this check only: { reviewAbove, rejectAbove }
+	 *
+	 * @return This middleware, for chaining
+	 */
+	function checkOutput( required string question, struct options = {} ){
+		return addCheck( variables.outputChecks, arguments.question, arguments.options )
+	}
+
+	/**
+	 * Set the risk from which a human is asked
+	 *
+	 * @param threshold From 0 to 1
+	 *
+	 * @return This middleware, for chaining
+	 */
+	function reviewAbove( required numeric threshold ){
+		variables.reviewThreshold = validThreshold( arguments.threshold )
+		return this
+	}
+
+	/**
+	 * Set the risk from which the action is rejected
+	 *
+	 * @param threshold From 0 to 1
+	 *
+	 * @return This middleware, for chaining
+	 */
+	function rejectAbove( required numeric threshold ){
+		variables.rejectThreshold = validThreshold( arguments.threshold )
+		return this
+	}
+
+	/**
+	 * Record what would happen without blocking anything
+	 *
+	 * @param enabled Turns shadow mode on or off
+	 *
+	 * @return This middleware, for chaining
+	 */
+	function shadow( boolean enabled = true ){
+		variables.isShadow = arguments.enabled
+		return this
+	}
+
+	// ==================== Hooks ====================
+
+	/**
+	 * Check the input before the agent starts
+	 *
+	 * @param context The hook context, with the input
+	 *
+	 * @return Continue, cancel or suspend
+	 */
+	AiMiddlewareResult function beforeAgentRun( required struct context ){
+		// agent.resume() runs again with the input that already got this far
+		if( variables.inputChecks.isEmpty() || !isNull( arguments.context.options?._resumeContext ) ){
+			return AiMiddlewareResult.continue()
+		}
+		var verdict = assess( "input", variables.inputChecks, arguments.context.input, arguments.context )
+		if( verdict.action == "reject" ){
+			return AiMiddlewareResult.cancel( "The decision guard rejected this request" )
+		}
+		if( verdict.action == "review" ){
+			// This reaches whoever sent the input: the question and score stay in the audit trail
+			return AiMiddlewareResult.suspend( { "reason" : "The decision guard needs a person to review this request", "stage" : "input" } )
+		}
+		return AiMiddlewareResult.continue()
+	}
+
+	/**
+	 * Check a tool call before it runs
+	 *
+	 * @param context The hook context, with the tool and its arguments
+	 *
+	 * @return Continue, reject or suspend
+	 */
+	AiMiddlewareResult function beforeToolCall( required struct context ){
+		if( variables.toolChecks.isEmpty() ){
+			return AiMiddlewareResult.continue()
+		}
+		var toolName = arguments.context.toolName ?: arguments.context.tool.getName()
+		var state    = { "tool" : toolName, "arguments" : arguments.context.toolArgs ?: {} }
+		// The request tells a wanted call from an unwanted one
+		var userAsked = lastUserMessage( arguments.context )
+		if( len( userAsked ) ){
+			state[ "request" ] = userAsked
+		}
+		var verdict = assess( "tool", variables.toolChecks, state, arguments.context, toolName )
+		if( verdict.action == "reject" ){
+			return AiMiddlewareResult.reject( "The decision guard judged this call too risky" )
+		}
+		if( verdict.action == "review" ){
+			return AiMiddlewareResult.suspend( { "reason" : verdict.reason, "toolName" : toolName } )
+		}
+		return AiMiddlewareResult.continue()
+	}
+
+	/**
+	 * Check a tool result before the model reads it
+	 *
+	 * @param context The hook context, with the tool and its arguments
+	 * @param handler Runs the tool
+	 *
+	 * @return The tool result, or a "Tool result withheld" notice
+	 */
+	any function wrapToolCall( required struct context, required function handler ){
+		var result = arguments.handler()
+		if( variables.toolResultChecks.isEmpty() || isNull( result ) ){
+			return result
+		}
+		var text = isSimpleValue( result ) ? toString( result ) : jsonSerialize( result )
+		if( !len( text ) ){
+			return result
+		}
+		var toolName = arguments.context.toolName ?: arguments.context.tool.getName()
+		var verdict  = assess(
+			"toolResult",
+			variables.toolResultChecks,
+			{ "tool" : toolName, "arguments" : arguments.context.toolArgs ?: {}, "result" : text },
+			arguments.context,
+			toolName
+		)
+		// The tool already ran, so there is nothing to pause: both levels withhold the result
+		return verdict.action == "allow" ? result : static.WITHHELD_RESULT
+	}
+
+	/**
+	 * Check the model output and replace risky text
+	 *
+	 * @param context The hook context
+	 * @param handler Calls the model
+	 *
+	 * @return The model response, with any withheld text replaced
+	 */
+	any function wrapLLMCall( required struct context, required function handler ){
+		var result = arguments.handler()
+		if( variables.outputChecks.isEmpty() || !isStruct( result ) ){
+			return result
+		}
+
+		// OpenAI compatible: every choice
+		if( result.keyExists( "choices" ) ){
+			for( var choice in result.choices ){
+				var content = choice.message.content ?: ""
+				var parts   = isArray( content ) ? content : []
+				var text    = isSimpleValue( content )
+					? content
+					: parts.filter( part => isStruct( part ) && part.keyExists( "text" ) ).map( part => part.text ).toList( char( 10 ) )
+				// Reasoning can leak what the answer does not: judge it with the answer
+				var reasoningKeys = [ "reasoning", "reasoning_content", "thinking" ].filter( key => choice.message.keyExists( key ) && isSimpleValue( choice.message[ key ] ?: "" ) )
+				var judged        = reasoningKeys.reduce( ( all, key ) => listAppend( all, choice.message[ key ] ?: "", char( 10 ) ), text )
+				if( len( judged ) && guardText( judged, arguments.context ) != judged ){
+					choice.message.content = static.WITHHELD
+					for( var key in reasoningKeys ){
+						choice.message[ key ] = ""
+					}
+				}
+			}
+			return result
+		}
+
+		// Gemini can split its answer in several parts: judge and replace them as one
+		if( result.keyExists( "candidates" ) ){
+			for( var candidate in result.candidates ){
+				var parts = candidate.content?.parts ?: []
+				var text  = parts.filter( part => part.keyExists( "text" ) ).map( part => part.text ).toList( char( 10 ) )
+				if( len( text ) ){
+					var guarded = guardText( text, arguments.context )
+					if( guarded != text ){
+						candidate.content.parts = [ { "text" : guarded } ]
+					}
+				}
+			}
+			return result
+		}
+
+		// Claude, Cohere and Bedrock shapes
+		var responseContext = { "result" : result }
+		var text            = PromptSecurity::getResponseText( responseContext )
+		var reasoning       = PromptSecurity::getResponseReasoningParts( responseContext )
+		var judged = reasoning.reduce( ( all, part ) => listAppend( all, part, char( 10 ) ), text )
+		if( len( judged ) && guardText( judged, arguments.context ) != judged ){
+			PromptSecurity::setResponseText( responseContext, static.WITHHELD )
+			PromptSecurity::setResponseReasoningParts( responseContext, reasoning.map( part => "" ) )
+		}
+		return result
+	}
+
+	// ==================== Internals ====================
+
+	/**
+	 * Check one piece of output. A finished answer cannot be paused, so review and reject both withhold it.
+	 *
+	 * @param text    The model output
+	 * @param context The hook context
+	 *
+	 * @return The text, or a "Response withheld" notice
+	 */
+	private string function guardText( required string text, required struct context ){
+		var verdict = assess( "output", variables.outputChecks, arguments.text, arguments.context )
+		// There is no way to pause a finished answer, so both levels withhold it
+		return verdict.action == "allow" ? arguments.text : static.WITHHELD
+	}
+
+	/**
+	 * Add one check to a stage
+	 *
+	 * @param checks   The checks of the stage
+	 * @param question The yes/no risk question. Empty is ignored.
+	 * @param options  { reviewAbove, rejectAbove }
+	 *
+	 * @return This middleware, for chaining
+	 */
+	private function addCheck( required array checks, required string question, required struct options ){
+		var unknown = arguments.options.keyArray().filter( key => !listFindNoCase( "reviewAbove,rejectAbove", key ) )
+		if( !unknown.isEmpty() ){
+			throw(
+				type    : "InvalidArgument",
+				message : "Unknown guard check option [#unknown.toList()#]. Use reviewAbove or rejectAbove."
+			)
+		}
+		if( len( arguments.question ) ){
+			var check = duplicate( arguments.options )
+			for( var key in check ){
+				validThreshold( check[ key ] )
+			}
+			check.question = arguments.question
+			arguments.checks.append( check )
+		}
+		return this
+	}
+
+	/**
+	 * A threshold such as 90 would silently allow everything, so only 0 to 1 is accepted
+	 *
+	 * @param threshold The value to check
+	 *
+	 * @return The same value
+	 */
+	private numeric function validThreshold( required any threshold ){
+		if( !isNumeric( arguments.threshold ) || arguments.threshold < 0 || arguments.threshold > 1 ){
+			throw( type : "InvalidArgument", message : "A guard threshold is a number from 0 to 1, got [#arguments.threshold#]." )
+		}
+		return arguments.threshold
+	}
+
+	/**
+	 * The last thing the user wrote, skipping turns that only carry tool results
+	 *
+	 * @param context The hook context, with the chat request
+	 *
+	 * @return The text, or empty when there is none
+	 */
+	private string function lastUserMessage( required struct context ){
+		var messages = isNull( arguments.context.chatRequest ) ? [] : arguments.context.chatRequest.getMessages()
+		for( var i = messages.len(); i > 0; i-- ){
+			if( !isStruct( messages[ i ] ) || ( messages[ i ].role ?: "" ) != "user" ){
+				continue
+			}
+			var content = messages[ i ].content ?: ""
+			var text    = isArray( content )
+				? content.filter( part => isStruct( part ) && part.keyExists( "text" ) ).map( part => part.text ).toList( char( 10 ) )
+				: ( isSimpleValue( content ) ? toString( content ) : "" )
+			if( len( text ) ){
+				return text
+			}
+		}
+		return ""
+	}
+
+	/**
+	 * Score the risks in one request, record each check and announce it. A failed check asks for review.
+	 *
+	 * @param stage    "input", "tool", "toolResult" or "output"
+	 * @param checks   The checks of the stage
+	 * @param state    The content to judge
+	 * @param context  The hook context, to say whose run this is
+	 * @param toolName The tool, for the tool stages
+	 *
+	 * @return The worst verdict, with action and reason. In shadow mode the action is always "allow".
+	 */
+	private struct function assess( required string stage, required array checks, required any state, required struct context, string toolName = "" ){
+		var names     = arguments.checks.map( ( check, index ) => index == 1 ? "risk" : "risk#index#" )
+		var questions = [ : ]
+		arguments.checks.each( ( check, index ) => {
+			questions[ names[ index ] ] = { "type" : "boolean", "instructions" : check.question }
+		} )
+
+		var result  = javacast( "null", "" )
+		var failure = ""
+		try {
+			result = variables.decision.decideWith(
+				questions,
+				arguments.state,
+				variables.decision.getMergedParams(),
+				variables.decision.getMergedOptions()
+			)
+		} catch( any e ){
+			failure = e.message
+		}
+
+		var identity = identify( arguments.context )
+		var severity = { "allow" : 1, "review" : 2, "reject" : 3 }
+		var worst    = { "action" : "allow", "reason" : "" }
+		for( var i = 1; i <= arguments.checks.len(); i++ ){
+			var check = arguments.checks[ i ]
+			var entry = {
+				"stage"       : arguments.stage,
+				"toolName"    : arguments.toolName,
+				"question"    : check.question,
+				"provider"    : "",
+				"model"       : "",
+				"probability" : -1,
+				"action"      : "review",
+				"reason"      : "",
+				"shadow"      : variables.isShadow,
+				"timestamp"   : now()
+			}
+			entry.append( identity )
+
+			try {
+				if( len( failure ) ){
+					throw( type : "DecisionGuardError", message : failure )
+				}
+				entry.probability = result.getProbability( names[ i ] )
+				entry.provider    = result.getAnswer( names[ i ] ).provider
+				entry.model       = result.getAnswer( names[ i ] ).model
+				// A consensus that lost a member cannot allow anything
+				var incomplete    = !result.getMissing().isEmpty()
+				entry.action      = entry.probability >= ( check.rejectAbove ?: variables.rejectThreshold )
+					? "reject"
+					: ( entry.probability >= ( check.reviewAbove ?: variables.reviewThreshold ) || incomplete ? "review" : "allow" )
+				entry.reason      = "Decision guard: [#check.question#] scored #entry.probability#"
+				if( incomplete ){
+					entry.reason &= ", without an answer from #result.getMissing().toList()#"
+				}
+			} catch( any e ){
+				// The provider's error stays in the audit trail and the log: people only see that it failed
+				entry.reason = "Decision guard could not check this #arguments.stage#"
+				entry.error  = e.message
+				writeLog( text: "#entry.reason#: #e.message#", type: "warning", log: "ai" )
+			}
+
+			record( entry )
+			BoxAnnounce( "onAIDecisionGuard", duplicate( entry ) )
+
+			if( !len( worst.reason ) || severity[ entry.action ] > severity[ worst.action ] ){
+				worst = { "action" : entry.action, "reason" : entry.reason }
+			}
+		}
+
+		return variables.isShadow ? { "action" : "allow", "reason" : worst.reason } : worst
+	}
+
+	/**
+	 * Whose run a hook is part of. Agent hooks get the run directly, model and tool hooks through the request.
+	 *
+	 * @param context The hook context
+	 *
+	 * @return { agentName, runId, threadId, userId }, empty where unknown, such as a model used without an agent
+	 */
+	private struct function identify( required struct context ){
+		var chatRequest = arguments.context.chatRequest ?: javacast( "null", "" )
+		if( !isNull( chatRequest ) ){
+			return {
+				"agentName" : chatRequest.getAgentName(),
+				"runId"     : chatRequest.getRunId(),
+				"threadId"  : chatRequest.getThreadId(),
+				"userId"    : chatRequest.getUserId()
+			}
+		}
+		var agent = arguments.context.agent ?: javacast( "null", "" )
+		return {
+			"agentName" : isNull( agent ) ? "" : agent.getAgentName(),
+			"runId"     : arguments.context.runId ?: "",
+			"threadId"  : arguments.context.threadId ?: "",
+			"userId"    : arguments.context.userId ?: ""
+		}
+	}
+
+	/**
+	 * Keep a check in the audit trail, dropping the oldest beyond the limit
+	 *
+	 * @param entry The check
+	 */
+	private void function record( required struct entry ){
+		if( variables.auditLimit == 0 ){
+			return
+		}
+		lock name="#variables.lockName#" type="exclusive" timeout="10" {
+			variables.auditTrail.append( arguments.entry )
+			while( variables.auditTrail.len() > variables.auditLimit ){
+				variables.auditTrail.deleteAt( 1 )
+			}
+		}
+	}
+
+}

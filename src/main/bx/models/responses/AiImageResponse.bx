@@ -1,3 +1,5 @@
+import bxModules.bxai.models.util.HttpRetry;
+
 /**
  * [BoxLang]
  *
@@ -228,7 +230,7 @@ class extends="AiBaseResponse" {
 	 * @return The fetched image bytes
 	 */
 	private binary function _fetchURL( required string targetUrl ){
-		var results = http( arguments.targetUrl )
+		var results = HttpRetry::apply( http( arguments.targetUrl ), "GET" )
 			.get()
 			.asBinary()
 			.send()
