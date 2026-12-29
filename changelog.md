@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐛 Fixed
 
+- **A `stream()` run stopped by `beforeAgentRun` middleware sent nothing.** It now sends the `middleware_stop` chunk with the result, as a run stopped later does.
 - **`MaxToolCallsMiddleware` counts each run on its own.** One counter served the whole agent, so overlapping runs reset or added to each other's count.
 - **`DecisionGuardMiddleware` kept every check in memory.** `getAuditTrail()` now holds the newest 1,000, set with `auditLimit`.
 - **Streamed agent runs had no `runId`.** `stream()` now sets one like `run()`, and a run resumed after an approval keeps it.

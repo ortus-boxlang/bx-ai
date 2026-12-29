@@ -92,6 +92,19 @@ public class AgentRunEndTest extends BaseIntegrationTest {
 		assertThat( get( "sameRun" ) ).isEqualTo( "true" );
 	}
 
+	@DisplayName( "A stream() run stopped before it starts says so through the chunk handler" )
+	@Test
+	public void testStreamStoppedEarly() {
+		run( """
+		     import bxModules.bxai.models.middleware.AiMiddlewareResult;
+		     agent = aiAgent( model: model, middleware: [ { beforeAgentRun: ( context ) => AiMiddlewareResult.cancel( "not today" ) } ] )
+		     seen = []
+		     agent.stream( ( chunk ) => seen.append( chunk ), "a" )
+		     told = seen[ 1 ].type & ":" & seen[ 1 ].result.getReason()
+		     """ );
+		assertThat( get( "told" ) ).isEqualTo( "middleware_stop:not today" );
+	}
+
 	@DisplayName( "A subagent's run names its parent" )
 	@Test
 	public void testParentRun() {
