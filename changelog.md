@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🥊 Added
 
+- **`options.delegateTo` on an agent run** names a sub-agent that answers the whole turn, on `run()` and `stream()`. It reads the conversation so far, and its answer is kept in the parent's memory. A listener of `beforeAIAgentRun` can set it to route each message. A call that needs approval ends the delegated run.
 - **`onAIAgentRunEnd` and `onAIToolError` events.** `onAIAgentRunEnd` fires when a run ends however it ends, with `status` `ok`, `waiting`, `stopped` or `error`, its time and its `parentRunId` when another agent delegated to it. `onAIToolError` fires when a tool throws.
 - **HTTP retries, on by default.** On BoxLang 1.20+ a rate limited (429) or unavailable (503) request is retried up to 3 times, honoring `Retry-After`; reads also retry 408, 502 and 504. It covers providers, streaming, MCP, vector memories, web search, loaders and the HTTP tool. Set `retries` in the options, with `.retries()` on a request builder, per provider or in the module settings; `0` turns it off. Older runtimes send each request once. With `RetryMiddleware` the two multiply: 3 and 3 can send one call 16 times. Ollama streaming is not retried.
 - **Decisions with `aiDecide()`.** Typed yes/no, choice and score questions answered with probabilities by decision models, with a fluent reusable builder that is also a runnable, and `AiDecisionSet` classes. See `src/docs/main-components/decisions.md`.

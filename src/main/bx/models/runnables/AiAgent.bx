@@ -346,7 +346,7 @@ class extends="AiBaseRunnable" {
 			messages.append( { role: "system", content: systemMessage } )
 		}
 		// Load memory messages
-		messages.append( loadMemoryMessages( userId, conversationId ), true )
+		messages.append( arguments.options._history ?: loadMemoryMessages( userId, conversationId ), true )
 		// Add user message last so it's the most recent in the context
 		messages.append( userMessage )
 
@@ -401,7 +401,10 @@ class extends="AiBaseRunnable" {
 		// -------------------------------------------------------------------------------------------
 		// Execute via model - service handles returnFormat and returns formatted result
 		// The return can be a direct response, a middleware result (e.g. for suspension), or a tool call result depending on the execution flow
-		var response = resolveRunModel( effectiveOptions ).run( messages, effectiveParams, effectiveOptions )
+		var delegate = delegateOf( effectiveOptions )
+		var response = isNull( delegate )
+			? resolveRunModel( effectiveOptions ).run( messages, effectiveParams, effectiveOptions )
+			: cannotWait( delegate.run( userMessage, arguments.params, delegatedOptions( messages, effectiveOptions, arguments.runId ) ) )
 
 		// -------------------------------------------------------------------------------------------
 		// --- Handle Terminal Middleware Results (suspend/cancel/reject) ---
@@ -430,7 +433,9 @@ class extends="AiBaseRunnable" {
 		// -------------------------------------------------------------------------------------------
 		// --- Store in memory ---
 		// -------------------------------------------------------------------------------------------
-		storeInMemory( userMessage, response, userId, conversationId );
+		if ( !arguments.options.keyExists( "_history" ) ) {
+			storeInMemory( userMessage, response, userId, conversationId );
+		}
 
 		// -------------------------------------------------------------------------------------------
 		// --- Fire afterAgentRun middleware (outbound, reverse order) ---
@@ -506,7 +511,7 @@ class extends="AiBaseRunnable" {
 		// Build system message
 		var systemMessage = buildSystemMessage()
 		// Load memory
-		var memoryMessages = loadMemoryMessages( userId, conversationId )
+		var memoryMessages = arguments.options._history ?: loadMemoryMessages( userId, conversationId )
 		// Create user message
 		var userMessage = isStruct( arguments.input ) && arguments.input.keyExists( "content" )
 			? arguments.input
@@ -603,7 +608,22 @@ class extends="AiBaseRunnable" {
 		// -------------------------------------------------------------------------------------------
 		// --- Stream via model (tools handled by model/service) ---
 		// -------------------------------------------------------------------------------------------
-		resolveRunModel( effectiveOptions ).stream( wrappedCallback, messages, effectiveParams, effectiveOptions )
+		var delegate = delegateOf( effectiveOptions )
+		if ( isNull( delegate ) ) {
+			resolveRunModel( effectiveOptions ).stream( wrappedCallback, messages, effectiveParams, effectiveOptions )
+		} else {
+			delegate.stream(
+				chunk => {
+					if ( isStruct( chunk ) && ( chunk.type ?: "" ) == "middleware_stop" ) {
+						chunk = { type : "middleware_stop", result : cannotWait( chunk.result ) }
+					}
+					wrappedCallback( chunk )
+				},
+				userMessage,
+				arguments.params,
+				delegatedOptions( messages, effectiveOptions, arguments.runId )
+			)
+		}
 
 		// -------------------------------------------------------------------------------------------
 		// --- Handle Terminal Middleware Results (suspend/cancel/reject) ---
@@ -638,7 +658,9 @@ class extends="AiBaseRunnable" {
 		// --- Store in memory ---
 		// -------------------------------------------------------------------------------------------
 		var assistantMessage = { role: "assistant", content: accumulated }
-		storeInMemory( userMessage, assistantMessage, userId, conversationId )
+		if ( !arguments.options.keyExists( "_history" ) ) {
+			storeInMemory( userMessage, assistantMessage, userId, conversationId )
+		}
 
 		// -------------------------------------------------------------------------------------------
 		// --- Fire afterAgentRun middleware (outbound, reverse order) ---
@@ -919,6 +941,63 @@ class extends="AiBaseRunnable" {
 			arguments.newModel.setAvailableSkills( duplicate( current.getAvailableSkills(), false ) )
 		}
 		return arguments.newModel
+	}
+
+	/**
+	 * The sub-agent that answers this run, named by options.delegateTo. A caller sets it, or a listener of
+	 * beforeAIAgentRun that routes each message to who should answer it.
+	 *
+	 * @options The effective run options
+	 *
+	 * @return The sub-agent, or null when the agent answers itself
+	 *
+	 * @throws InvalidArgument when the agent has no such sub-agent
+	 */
+	private any function delegateOf( required struct options ) {
+		var name = arguments.options.delegateTo ?: ""
+		if ( !len( name ) ) {
+			return nullValue()
+		}
+		var found = getSubAgent( name )
+		if ( isNull( found ) ) {
+			throw( type : "InvalidArgument", message : "Agent [#getAgentName()#] has no sub-agent [#name#] to delegate to" )
+		}
+		return found
+	}
+
+	/**
+	 * What the sub-agent is run with: the same person and conversation, and everything said so far, which it reads
+	 * instead of its own memory. What it answers is kept in this agent's memory.
+	 *
+	 * @messages This run's messages: instructions, history, then the new one
+	 * @options The effective run options
+	 * @runId This run
+	 *
+	 * @return The options for the delegated run
+	 */
+	private struct function delegatedOptions( required array messages, required struct options, required string runId ) {
+		var history = arguments.messages.slice( 1, arguments.messages.len() - 1 ).filter( message => ( message.role ?: "" ) != "system" )
+		var out = { parentRunId : arguments.runId, _history : history }
+		for ( var key in [ "userId", "conversationId", "returnFormat" ] ) {
+			if ( arguments.options.keyExists( key ) ) {
+				out[ key ] = arguments.options[ key ]
+			}
+		}
+		return out
+	}
+
+	/**
+	 * A delegated run has no one waiting on it who could resume it, so a suspension ends it.
+	 *
+	 * @result What the sub-agent produced
+	 *
+	 * @return The same, or a cancellation in place of a suspension
+	 */
+	private any function cannotWait( required any result ) {
+		if ( isObject( arguments.result ) && arguments.result instanceof "AiMiddlewareResult" && arguments.result.isSuspended() ) {
+			return bxModules.bxai.models.middleware.AiMiddlewareResult::cancel( "The sub-agent needs an approval, which a delegated run cannot wait for" )
+		}
+		return arguments.result
 	}
 
 	/**
