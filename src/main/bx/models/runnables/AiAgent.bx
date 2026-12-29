@@ -549,6 +549,8 @@ class extends="AiBaseRunnable" {
 		// Fire the middleware
 		var streamMiddlewareResult = fireAgentHook( "beforeAgentRun", agentContext )
 		if ( streamMiddlewareResult.isTerminal() ) {
+			// stream() returns nothing, so the chunk handler is the only way the caller can learn the run was stopped
+			arguments.onChunk( { type: "middleware_stop", result: streamMiddlewareResult } )
 			return streamMiddlewareResult
 		}
 
