@@ -53,7 +53,7 @@ dependencies {
 	implementation 'com.apptasticsoftware:rssreader:3.12.0'
 
 	// Testing Frameworks
-	testImplementation 'io.github.cdimascio:dotenv-java:3.2.0'
+	testImplementation 'io.github.cdimascio:dotenv-java:3.3.0'
 	testImplementation "org.junit.jupiter:junit-jupiter:6.+"
 	testImplementation "org.mockito:mockito-core:5.+"
 	testImplementation "com.google.truth:truth:1.+"
